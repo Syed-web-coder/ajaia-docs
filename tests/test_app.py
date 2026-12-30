@@ -353,3 +353,17 @@ def test_word_download_can_be_uploaded_again(alice, bob, url):
     file = alice.get(f"{url}/word")
     assert "Plan.docx" in file.headers["content-disposition"]
     assert upload(alice, "Plan.docx", file.content).json()["content"]["ops"] == ops
+
+
+def test_viewer_can_read_but_not_change(alice, bob, url):
+    alice.post(f"{url}/shares", json={"user_id": BOB, "role": "viewer"})
+    opened = bob.get(url).json()
+    assert opened["can_edit"] is False
+    assert bob.put(url, json={"content": text("x"), "base_version": 1}).status_code == 403
+    assert bob.post(f"{url}/shares", json={"user_id": CAROL}).status_code == 403
+    assert alice.get(url).json()["version"] == 1  # nothing changed
+    # The owner can change the role later.
+    alice.post(f"{url}/shares", json={"user_id": BOB, "role": "editor"})
+    assert alice.get(f"{url}/shares").json()[0]["role"] == "editor"
+    assert bob.put(url, json={"content": text("x"), "base_version": 1}).status_code == 200
+    assert alice.post(f"{url}/shares", json={"user_id": BOB, "role": "boss"}).status_code == 422

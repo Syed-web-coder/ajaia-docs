@@ -73,3 +73,4 @@ class SaveRequest(BaseModel):
 
 class ShareRequest(BaseModel):
     user_id: int
+    role: Literal["viewer", "editor"] = "editor"

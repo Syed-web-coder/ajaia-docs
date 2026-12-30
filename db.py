@@ -2,7 +2,7 @@
 import os
 
 from dotenv import load_dotenv
-from sqlalchemy import JSON, DateTime, ForeignKey, String, create_engine, func, select
+from sqlalchemy import JSON, DateTime, ForeignKey, String, create_engine, func, inspect, select, text
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column
 
 from passwords import hash_password
@@ -47,10 +47,11 @@ class Document(Base):
 
 
 class Share(Base):
-    """One row means: this user can open and edit this document."""
+    """One row means: this user can open this document. The role says if they can also edit it."""
     __tablename__ = "shares"
     document_id: Mapped[int] = mapped_column(ForeignKey("documents.id"), primary_key=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), primary_key=True)
+    role: Mapped[str] = mapped_column(String(10), default="editor", server_default="editor")
 
 
 class Version(Base):
@@ -78,6 +79,10 @@ DEMO_PASSWORD = "ajaia-docs-2026"
 def setup_database() -> None:
     """Create missing tables, then add the test users and passwords if they are not there yet."""
     Base.metadata.create_all(engine)
+    # create_all never changes a table that already exists, so add the newer column ourselves.
+    if "role" not in [column["name"] for column in inspect(engine).get_columns("shares")]:
+        with engine.begin() as connection:
+            connection.execute(text("ALTER TABLE shares ADD COLUMN role VARCHAR(10) NOT NULL DEFAULT 'editor'"))
     with Session(engine) as session:
         if session.scalar(select(User).limit(1)) is None:
             users = [User(name=name, email=email) for name, email in DEMO_USERS]

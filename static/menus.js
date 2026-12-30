@@ -74,6 +74,9 @@ const MENUS = {
   ],
 };
 
+// Hidden from people who can only view the document.
+const NEEDS_EDIT = ["Insert", "Format", "Save", "Undo", "Redo", "Cut", "Turn spell check on or off"];
+
 // ---------- What the items do ----------
 
 let noteTimer = null;
@@ -166,7 +169,7 @@ function showGuide() {
     ["Start a document", "Choose a blank page or a template on the home page."],
     ["Open a file", "Use File, then Upload a file. It takes .txt, .md and .docx."],
     ["Save", "It saves by itself, 2 seconds after you stop typing."],
-    ["Share", "Click Share and choose a person. They can read and edit."],
+    ["Share", "Click Share, find a person, and choose Viewer or Editor."],
     ["See what's left to do", "Insert a checklist. Open items from all documents show on the home page."],
     ["Get old text back", "Click the clock, choose a version, then Restore."],
     ["Work together", "Share a document and type at the same time. Changes are combined for you."],
@@ -204,6 +207,7 @@ function showMenu(menu, items) {
     }
     const [label, action, shortcut, ownerOnly] = item;
     if (ownerOnly && !doc.is_owner) continue;
+    if (NEEDS_EDIT.includes(label) && !doc.can_edit) continue;
     const button = document.createElement("button");
     button.setAttribute("role", "menuitem");
     button.textContent = label;
@@ -227,7 +231,7 @@ function showMenu(menu, items) {
 for (const [name, items] of Object.entries(MENUS)) {
   const menu = document.createElement("div");
   const button = document.createElement("button");
-  menu.className = "menu";
+  menu.className = NEEDS_EDIT.includes(name) ? "menu needs-edit" : "menu";
   button.textContent = name;
   button.setAttribute("role", "menuitem");
   button.setAttribute("aria-haspopup", "menu");

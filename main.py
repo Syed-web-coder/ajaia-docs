@@ -87,6 +87,13 @@ def find_owned_document(document_id: int, user: User, session: Session) -> Docum
     return document
 
 
+def can_edit(document: Document, user: User, session: Session) -> bool:
+    if document.owner_id == user.id:
+        return True
+    share = session.get(Share, (document.id, user.id))
+    return share is not None and share.role == "editor"
+
+
 def user_json(user: User) -> dict:
     return {"id": user.id, "name": user.name, "email": user.email}
 
@@ -148,6 +155,7 @@ def summary_json(document: Document, user: User, session: Session) -> dict:
         "id": document.id,
         "title": document.title,
         "is_owner": document.owner_id == user.id,
+        "can_edit": can_edit(document, user, session),
         "owner_name": session.get(User, document.owner_id).name,
         "shared_with": [person.name for person in people_with_access(document.id, session)],
         "updated_at": as_utc(document.updated_at).isoformat(),
@@ -299,6 +307,7 @@ def live_updates(document_id: int, version: int, user: User = Depends(current_us
     document = find_document(document_id, user, session)
     changed = document.version > version
     return {"title": document.title, "version": document.version,
+            "can_edit": can_edit(document, user, session),
             "content": document.content if changed else None}
 
 
@@ -348,6 +357,8 @@ def rename_document(document_id: int, body: TitleRequest, user: User = Depends(c
 def save_document(document_id: int, body: SaveRequest, user: User = Depends(current_user),
                   session: Session = Depends(get_session)):
     document = find_document(document_id, user, session)
+    if not can_edit(document, user, session):
+        raise HTTPException(403, "You can view this document but not change it")
     content = body.content.model_dump(exclude_none=True)
     if document.version == body.base_version:
         record_history(document, content, user, body.keep_previous, session)
@@ -416,7 +427,8 @@ def open_version(document_id: int, version_id: int, user: User = Depends(current
 def list_shares(document_id: int, user: User = Depends(current_user),
                 session: Session = Depends(get_session)):
     find_owned_document(document_id, user, session)
-    return [user_json(person) for person in people_with_access(document_id, session)]
+    return [{**user_json(person), "role": session.get(Share, (document_id, person.id)).role}
+            for person in people_with_access(document_id, session)]
 
 
 @app.post("/api/documents/{document_id}/shares", status_code=201)
@@ -428,9 +440,12 @@ def add_share(document_id: int, body: ShareRequest, user: User = Depends(current
         raise HTTPException(404, "User not found")
     if person.id == user.id:
         raise HTTPException(400, "You already own this document")
-    session.merge(Share(document_id=document_id, user_id=person.id))  # sharing twice is harmless
+    # Sharing again with the same person only changes their role.
+    session.merge(Share(document_id=document_id, user_id=person.id, role=body.role))
     session.commit()
-    return user_json(person)
+    # Their browser reconnects by itself and then finds out about the new role.
+    live.run_soon(live.disconnect, document_id, person.email)
+    return {**user_json(person), "role": body.role}
 
 
 @app.delete("/api/documents/{document_id}/shares/{user_id}", status_code=204)

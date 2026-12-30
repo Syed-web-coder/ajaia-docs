@@ -306,7 +306,7 @@ function fillList(element, documents, emptyText) {
     info.textContent = entry.is_owner ? when : `Owner: ${entry.owner_name} · ${when}`;
     const access = document.createElement("span");
     access.className = "muted";
-    access.textContent = !entry.is_owner ? "You can edit"
+    access.textContent = !entry.is_owner ? (entry.can_edit ? "You can edit" : "View only")
       : entry.shared_with.length ? `Shared with ${entry.shared_with.join(", ")}` : "Only you";
     button.append(drawPreview(entry.preview), title, info, access);
     button.onclick = () => attempt(() => openDocument(entry.id));
@@ -369,7 +369,7 @@ function drawLists() {
   const filter = $("filter").value;
   const found = documents.filter((d) => d.title.toLowerCase().includes(words));
   // The server already sends the last changed first.
-  if ($("sort").value === "title") {
+  if ($("sort").ariaPressed === "true") {
     found.sort((a, b) => a.title.localeCompare(b.title, undefined, { numeric: true }));
   }
   const mine = found.filter((d) => d.is_owner && (filter !== "given" || d.shared_with.length > 0));
@@ -383,7 +383,15 @@ function drawLists() {
 }
 
 $("filter").onchange = drawLists;
-$("sort").onchange = drawLists;
+$("sort").onclick = () => {
+  $("sort").ariaPressed = String($("sort").ariaPressed !== "true");
+  drawLists();
+};
+$("view").onclick = () => { // cards or a compact list
+  const asList = $("view").ariaPressed !== "true";
+  $("view").ariaPressed = String(asList);
+  $("list-screen").classList.toggle("compact", asList);
+};
 $("search").oninput = drawLists;
 
 $("create").onclick = () => attempt(async () => {
@@ -426,12 +434,15 @@ function showEditor(opened) {
   $("title").readOnly = !doc.is_owner;
   $("share").hidden = !doc.is_owner;
   $("owner-note").textContent = doc.is_owner
-    ? "" : `Shared by ${doc.owner_name} · you can edit`;
+    ? "" : `Shared by ${doc.owner_name} · ${doc.can_edit ? "you can edit" : "view only"}`;
+  document.body.classList.toggle("view-only", !doc.can_edit); // style.css hides the editing tools
+  quill.enable(doc.can_edit);
   document.title = `${doc.title} - Ajaia Docs`;
   quill.setContents(doc.content);
   base = quill.getContents();
   quill.history.clear(); // so Undo can't bring back the previous document
   setUnsaved(false);
+  if (!doc.can_edit) $("status").textContent = "View only";
   countWords();
   fitTitle();
   showScreen("editor");
@@ -524,7 +535,7 @@ quill.on("text-change", (delta, old, source) => {
 
 // Only one save runs at a time. A second call waits for the first one.
 function save() {
-  if (!doc) return;
+  if (!doc?.can_edit) return;
   clearTimeout(saveTimer);
   saveTimer = null;
   if (!saving) saving = sendSave().finally(() => { saving = null; });
@@ -674,6 +685,12 @@ async function checkLive() {
       if (latest.content && latest.version > doc.version) {
         if (!saving && saveNumber === numberBefore) merge(latest.content, latest.version);
         else missedUpdate = true;
+      }
+      if (latest.can_edit !== doc.can_edit) { // the owner changed our role
+        await openDocument(id);
+        $("note").textContent = latest.can_edit ? "You can now edit this document." : "You now have view-only access.";
+        $("note").hidden = false;
+        return;
       }
       if (!doc.is_owner && latest.title !== doc.title) {
         doc.title = latest.title;
@@ -852,6 +869,18 @@ function label(text) {
   return element;
 }
 
+const CAN_DO = { editor: "read and edit", viewer: "read, but not change," };
+
+// The Viewer or Editor choice beside a person.
+function roleMenu(person) {
+  const menu = document.createElement("select");
+  menu.append(new Option("Viewer", "viewer"), new Option("Editor", "editor"));
+  menu.value = person.role;
+  menu.setAttribute("aria-label", `What ${person.name} can do`);
+  menu.onchange = () => shareAction(() => giveAccess(person, menu.value));
+  return menu;
+}
+
 function actionButton(text, description, action) {
   const button = document.createElement("button");
   button.textContent = text;
@@ -882,7 +911,7 @@ async function refreshPeople() {
   $("people").replaceChildren(
     personRow(me, [label("Owner")]),
     ...shared.map((person) => personRow(person, [
-      label("Editor"),
+      roleMenu(person),
       actionButton("Remove", `Remove ${person.name}`, async () => {
         await api("DELETE", `/api/documents/${doc.id}/shares/${person.id}`);
         await refreshPeople();
@@ -899,7 +928,7 @@ function drawMatches() {
   const found = everyone.filter((person) => !sharedIds.includes(person.id)
     && `${person.name} ${person.email}`.toLowerCase().includes(words));
   $("share-matches").replaceChildren(...found.slice(0, 5).map((person) => personRow(person, [
-    actionButton("Add", `Add ${person.name}`, () => addPerson(person)),
+    actionButton("Add", `Add ${person.name}`, () => giveAccess(person, $("share-role").value)),
   ])));
   if (found.length === 0 && words) {
     const already = everyone.some((person) => sharedIds.includes(person.id)
@@ -911,11 +940,11 @@ function drawMatches() {
   }
 }
 
-async function addPerson(person) {
-  await api("POST", `/api/documents/${doc.id}/shares`, { user_id: person.id });
+async function giveAccess(person, role) {
+  await api("POST", `/api/documents/${doc.id}/shares`, { user_id: person.id, role });
   $("share-search").value = "";
   await refreshPeople();
-  showShareMessage(`${person.name} can now read and edit this document.`);
+  showShareMessage(`${person.name} can now ${CAN_DO[role]} this document.`);
 }
 
 $("share-search").oninput = drawMatches;

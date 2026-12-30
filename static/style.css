@@ -57,6 +57,9 @@ button.quiet { border-color: transparent; }
 #share { display: flex; align-items: center; gap: 8px; padding: 10px 22px; border: 0; background: var(--blue-light); color: #1d3073; font-weight: 500; }
 #share:hover { background: #cdd8f8; }
 
+/* People with view-only access don't see the editing tools. */
+.view-only :is(#toolbar, #restore, .needs-edit) { display: none !important; }
+
 /* Each screen shows only its own parts of the top bar. */
 body[data-screen="loading"] .top, body[data-screen="login"] .top { display: none; }
 body[data-screen="list"] :is(#back, .document-info, #share, #history, #here-avatars, #here) { display: none; }
@@ -92,8 +95,21 @@ code { color: var(--text); font-size: 14px; user-select: all; }
 #more-tasks { margin-bottom: 32px; }
 .filters { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 18px; padding-top: 20px; border-top: 1px solid var(--line); }
 .filters h2 { flex: 1; margin: 0; }
-.filters select { padding: 8px 12px; border: 1px solid var(--line); border-radius: 20px; background: #fff; color: inherit; font: inherit; font-size: 14px; cursor: pointer; }
-.filters select:hover { background: #f1f4fa; }
+.filters h2 { font-size: 18px; }
+.filters select { margin-right: 60px; padding: 8px 10px; border: 0; border-radius: 6px; background: none; color: inherit; font: inherit; font-size: 15px; font-weight: 500; cursor: pointer; }
+.filters select:hover { background: #edf1f9; }
+.view-buttons { display: flex; gap: 6px; }
+.view-buttons button { display: grid; place-items: center; width: 42px; height: 42px; padding: 0; border: 0; border-radius: 50%; background: none; color: #444b5a; }
+.view-buttons button:hover { background: #edf1f9; }
+.view-buttons button[aria-pressed="true"] { background: var(--blue-light); color: #1d3073; }
+/* List view: one line for each document */
+.compact .documents { display: block; }
+.compact .documents li { border-bottom: 1px solid var(--line); }
+.compact .documents li > button:not(.delete) { flex-direction: row; align-items: center; gap: 20px; padding: 13px 56px 13px 14px; border: 0; border-radius: 0; }
+.compact .documents li > button:not(.delete):hover { background: #edf1f9; }
+.compact .documents .preview { display: none; }
+.compact .documents strong { flex: 1; min-width: 0; padding: 0; font-size: 15px; }
+.compact .documents button .muted { flex: none; width: 210px; padding: 0; }
 #list-screen h3 { margin: 0 0 12px; font-size: 14px; font-weight: 500; color: var(--muted); }
 .documents { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 20px; margin: 0 0 36px; padding: 0; list-style: none; }
 .documents li.muted { grid-column: 1 / -1; font-size: 14px; }
@@ -117,6 +133,7 @@ code { color: var(--text); font-size: 14px; user-select: all; }
 #templates { display: contents; }
 
 /* ---------- Editor ---------- */
+.view-only #editor { margin-top: 12px; }
 #toolbar.ql-snow { position: sticky; top: 8px; z-index: 2; display: flex; flex-wrap: wrap; margin: 0 16px 16px; padding: 6px 14px; border: 0; border-radius: 24px; background: #e9eef8; font-family: inherit; }
 #toolbar .ql-formats { display: flex; align-items: center; margin: 0; padding: 0 8px; }
 #toolbar .ql-formats + .ql-formats { border-left: 1px solid #c5cddd; }
@@ -158,7 +175,9 @@ dialog h2 { font-size: 20px; margin-bottom: 6px; }
 #share-dialog { width: min(560px, 94vw); }
 #share-dialog h2 { margin-bottom: 18px; overflow-wrap: anywhere; }
 #share-dialog h3 { margin: 22px 0 6px; font-size: 15px; font-weight: 500; }
-#share-search { width: 100%; padding: 14px 16px; border: 1px solid #aab2c3; border-radius: 8px; font: inherit; }
+.share-add { display: flex; gap: 10px; }
+.share-add select, .person select { padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; background: #fff; color: inherit; font: inherit; font-size: 14px; }
+#share-search { flex: 1; min-width: 0; padding: 14px 16px; border: 1px solid #aab2c3; border-radius: 8px; font: inherit; }
 .people { margin: 0; padding: 0; list-style: none; }
 .people > .muted { padding: 12px 4px; }
 .person { display: flex; align-items: center; gap: 14px; padding: 9px 4px; }
@@ -197,6 +216,8 @@ dialog h2 { font-size: 20px; margin-bottom: 6px; }
 @media (max-width: 760px) {
   .brand, #menus, body[data-screen="editor"] .logo, #back span { display: none; }
   #back { padding: 8px 14px; }
+  .filters select { margin-right: 0; }
+  .compact .documents button .muted { display: none; }
   .history { grid-template-columns: 1fr; grid-template-rows: 130px 1fr; }
   #share { padding: 10px 14px; }
   #profile { padding: 3px; }
