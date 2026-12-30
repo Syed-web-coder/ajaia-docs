@@ -61,6 +61,7 @@ class TitleRequest(BaseModel):
 class CreateRequest(BaseModel):
     title: Title = "Untitled document"
     template: Optional[str] = None  # the name of a template, or nothing for a blank page
+    content: Optional[Content] = None  # the text to start with, when saving a copy
 
 
 class SaveRequest(BaseModel):

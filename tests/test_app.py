@@ -332,3 +332,24 @@ def test_upload_word_ignores_invisible_lists_and_finds_custom_headings(alice):
         {"insert": "Part A"}, {"insert": "\n", "attributes": {"header": 2}},
         {"insert": "Not a list"}, {"insert": "\n"},
     ]
+
+
+def test_save_as_a_copy(alice, bob, url):
+    alice.post(f"{url}/shares", json={"user_id": BOB})
+    copy = bob.post("/api/documents", json={"title": "Copy", "content": text("Mine", bold=True)}).json()
+    assert copy["is_owner"] is True and copy["shared_with"] == []
+    assert copy["content"] == text("Mine", bold=True)
+
+
+def test_word_download_can_be_uploaded_again(alice, bob, url):
+    ops = [
+        {"insert": "Plan"}, {"insert": "\n", "attributes": {"header": 1}},
+        {"insert": "Some "}, {"insert": "bold", "attributes": {"bold": True}}, {"insert": "\n"},
+        {"insert": "one"}, {"insert": "\n", "attributes": {"list": "ordered"}},
+        {"insert": "dot"}, {"insert": "\n", "attributes": {"list": "bullet"}},
+    ]
+    alice.put(url, json={"content": {"ops": ops}, "base_version": 1})
+    assert bob.get(f"{url}/word").status_code == 404
+    file = alice.get(f"{url}/word")
+    assert "Plan.docx" in file.headers["content-disposition"]
+    assert upload(alice, "Plan.docx", file.content).json()["content"]["ops"] == ops

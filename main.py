@@ -4,11 +4,12 @@ import secrets
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from urllib.parse import quote
 
 from fastapi import (Depends, FastAPI, HTTPException, Request, UploadFile, WebSocket,
                      WebSocketDisconnect)
 from fastapi.concurrency import run_in_threadpool
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import delete, or_, select, text, update
 from sqlalchemy.orm import Session
@@ -17,6 +18,7 @@ from starlette.middleware.sessions import SessionMiddleware
 import live
 from db import (DEMO_PASSWORD, DEMO_USERS, Document, Password, Share, User, Version, engine,
                 setup_database)
+from exporter import to_word
 from importer import MAX_FILE_BYTES, ImportProblem, import_file
 from passwords import check_password, hash_password
 from schemas import CreateRequest, LoginRequest, SaveRequest, ShareRequest, TitleRequest
@@ -249,7 +251,10 @@ def create_document(body: CreateRequest, user: User = Depends(current_user),
                     session: Session = Depends(get_session)):
     if body.template is not None and body.template not in TEMPLATES:
         raise HTTPException(404, "Template not found")
-    content = TEMPLATES[body.template] if body.template else EMPTY_CONTENT
+    if body.content is not None:
+        content = body.content.model_dump(exclude_none=True)
+    else:
+        content = TEMPLATES[body.template] if body.template else EMPTY_CONTENT
     document = Document(owner_id=user.id, title=body.title, content=content)
     session.add(document)
     session.commit()
@@ -275,6 +280,16 @@ def upload_document(file: UploadFile, user: User = Depends(current_user),
 def open_document(document_id: int, user: User = Depends(current_user),
                   session: Session = Depends(get_session)):
     return full_json(find_document(document_id, user, session), user, session)
+
+
+@app.get("/api/documents/{document_id}/word")
+def download_word(document_id: int, user: User = Depends(current_user),
+                  session: Session = Depends(get_session)):
+    document = find_document(document_id, user, session)
+    return Response(
+        to_word(document.content),
+        media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(document.title, safe='')}.docx"})
 
 
 @app.get("/api/documents/{document_id}/live")

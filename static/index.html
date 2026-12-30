@@ -179,6 +179,18 @@
     </form>
   </dialog>
 
+  <dialog id="copy-dialog">
+    <h2>Save as a copy</h2>
+    <p class="muted">The copy is a new document that belongs to you. It isn't shared with anyone.</p>
+    <form id="copy-form" method="dialog">
+      <label>Name <input id="copy-title" required maxlength="200"></label>
+      <div class="row">
+        <button class="primary">Save copy</button>
+        <button id="copy-cancel" type="button">Cancel</button>
+      </div>
+    </form>
+  </dialog>
+
   <dialog id="info-dialog">
     <h2 id="info-title"></h2>
     <dl id="info-list"></dl>

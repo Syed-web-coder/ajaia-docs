@@ -12,12 +12,15 @@ const MENUS = {
     ["All documents", press("back")],
     ["Upload a file", async () => { if (await okToLeave()) $("upload").click(); }],
     "-",
+    ["Save", saveFromMenu, "Ctrl+S"],
+    ["Save as a copy", showCopyDialog],
+    ["Download as Word (.docx)", downloadWord],
+    ["Download as text (.txt)", downloadText],
+    ["Print or save as PDF", press("print"), "Ctrl+P"],
+    "-",
     ["Rename", () => { $("title").focus(); $("title").select(); }, "", true],
     ["Share", press("share"), "", true],
     ["Version history", press("history")],
-    "-",
-    ["Download as text (.txt)", downloadText],
-    ["Print or save as PDF", press("print"), "Ctrl+P"],
     "-",
     ["Delete", deleteOpenDocument, "", true],
   ],
@@ -72,6 +75,43 @@ const MENUS = {
 };
 
 // ---------- What the items do ----------
+
+let noteTimer = null;
+function showNote(text) {
+  $("note").textContent = text;
+  $("note").hidden = false;
+  clearTimeout(noteTimer);
+  noteTimer = setTimeout(() => { $("note").hidden = true; }, 4000);
+}
+
+async function saveFromMenu() {
+  await saveNow();
+  if (!unsaved) showNote("All changes are saved.");
+}
+
+function showCopyDialog() {
+  $("copy-title").value = `Copy of ${doc.title}`.slice(0, 200);
+  $("copy-dialog").showModal();
+  $("copy-title").select();
+}
+$("copy-cancel").onclick = () => $("copy-dialog").close();
+$("copy-form").onsubmit = async () => {
+  await saveNow(); // so the original has everything too
+  await attempt(async () => {
+    const title = $("copy-title").value.trim() || "Untitled document";
+    showEditor(await api("POST", "/api/documents", { title, content: quill.getContents() }));
+    showNote(`Saved as "${title}". You are now in the copy.`);
+  });
+};
+
+async function downloadWord() {
+  await saveNow(); // the file is made from the saved text
+  if (unsaved) return;
+  const link = document.createElement("a");
+  link.href = `/api/documents/${doc.id}/word`;
+  link.download = "";
+  link.click();
+}
 
 function downloadText() {
   const link = document.createElement("a");

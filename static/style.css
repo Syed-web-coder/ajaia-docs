@@ -69,9 +69,9 @@ body[data-screen="editor"] :is(.brand, #search) { display: none; }
 #login-screen { max-width: 420px; margin: 12vh auto 0; padding: 40px 32px; border: 1px solid var(--line); border-radius: 16px; text-align: center; }
 #login-screen h1 { margin: 12px 0 4px; }
 #login-form { margin: 24px 0; }
-#login-form, #link-form { display: grid; gap: 16px; text-align: left; }
-:is(#login-form, #link-form) label { display: grid; gap: 6px; font-size: 14px; }
-:is(#login-form, #link-form) input { width: 100%; padding: 11px 14px; border: 1px solid #aab2c3; border-radius: 6px; font: inherit; }
+#login-form, #link-form, #copy-form { display: grid; gap: 16px; text-align: left; }
+:is(#login-form, #link-form, #copy-form) label { display: grid; gap: 6px; font-size: 14px; }
+:is(#login-form, #link-form, #copy-form) input { width: 100%; padding: 11px 14px; border: 1px solid #aab2c3; border-radius: 6px; font: inherit; }
 #login-form button { padding: 11px; }
 .demo { padding-top: 14px; border-top: 1px solid var(--line); }
 #users { display: flex; justify-content: center; gap: 8px; }
