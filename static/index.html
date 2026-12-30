@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Ajaia Docs</title>
+  <link href="https://cdn.jsdelivr.net/npm/quill@2.0.3/dist/quill.snow.css" rel="stylesheet">
+  <link href="/static/style.css" rel="stylesheet">
+</head>
+<body>
+  <header class="top">
+    <strong>Ajaia Docs</strong>
+    <span id="who"></span>
+    <button id="logout" hidden>Switch user</button>
+  </header>
+
+  <p id="message" role="alert" hidden></p>
+  <p id="note" role="status" hidden></p>
+
+  <!-- Screen 1: pick a test user -->
+  <main id="login-screen" hidden>
+    <h1>Who are you?</h1>
+    <p>These are test accounts, so there is no password.</p>
+    <div id="users" class="cards"></div>
+  </main>
+
+  <!-- Screen 2: the document lists -->
+  <main id="list-screen" hidden>
+    <div class="row">
+      <button id="create" class="primary">+ Blank document</button>
+      <button id="upload">Upload a file</button>
+      <input id="file" type="file" accept=".txt,.md,.docx" hidden>
+      <span class="muted">.txt, .md or .docx, up to 5 MB. It becomes a new document you can edit.</span>
+    </div>
+    <h2>My documents</h2>
+    <ul id="owned" class="documents"></ul>
+    <h2>Shared with me</h2>
+    <ul id="shared" class="documents"></ul>
+  </main>
+
+  <!-- Screen 3: the editor -->
+  <main id="editor-screen" hidden>
+    <div class="row">
+      <button id="back">&larr; Documents</button>
+      <input id="title" aria-label="Document title" maxlength="200">
+      <span id="status" role="status"></span>
+      <button id="share">Share</button>
+      <button id="save" class="primary">Save</button>
+    </div>
+    <p id="owner-note" class="muted"></p>
+    <div id="editor"></div>
+  </main>
+
+  <dialog id="share-dialog">
+    <h2>Share this document</h2>
+    <p class="muted">People you add can read and edit. Only you can rename or share it.</p>
+    <ul id="people"></ul>
+    <button id="share-close">Done</button>
+  </dialog>
+
+  <dialog id="conflict-dialog">
+    <h2>Someone else saved first</h2>
+    <p>This document was saved by someone else after you opened it. Which version should be kept?</p>
+    <div class="row">
+      <button id="load-latest">Load their version (lose my changes)</button>
+      <button id="keep-mine" class="danger">Save mine over theirs</button>
+    </div>
+    <button id="conflict-cancel">Decide later</button>
+  </dialog>
+
+  <script src="https://cdn.jsdelivr.net/npm/quill@2.0.3/dist/quill.js"></script>
+  <script src="/static/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,11 @@
+fastapi
+uvicorn
+sqlalchemy
+psycopg[binary]
+python-dotenv
+itsdangerous
+python-multipart
+python-docx
+markdown-it-py
+pytest
+httpx

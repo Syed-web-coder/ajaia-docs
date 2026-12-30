@@ -1,0 +1,174 @@
+"""Tests run on a temporary SQLite file, never on the real database."""
+import io
+import os
+import sys
+import tempfile
+from pathlib import Path
+
+os.environ["DATABASE_URL"] = f"sqlite:///{tempfile.mkdtemp()}/test.db"
+sys.path.insert(0, str(Path(__file__).parent.parent))
+
+import docx
+import pytest
+from fastapi.testclient import TestClient
+
+from main import app
+
+ALICE, BOB, CAROL = 1, 2, 3
+
+
+def text(words, **formatting):
+    """Make Quill content for one line of text."""
+    piece = {"insert": words}
+    if formatting:
+        piece["attributes"] = formatting
+    return {"ops": [piece, {"insert": "\n"}]}
+
+
+@pytest.fixture
+def login():
+    """login(ALICE) gives a browser that is logged in as Alice."""
+    with TestClient(app):  # starts the app, which creates the tables and users
+        def _login(user_id):
+            browser = TestClient(app)
+            assert browser.post("/api/login", json={"user_id": user_id}).status_code == 200
+            return browser
+        yield _login
+
+
+@pytest.fixture
+def alice(login):
+    return login(ALICE)
+
+
+@pytest.fixture
+def bob(login):
+    return login(BOB)
+
+
+@pytest.fixture
+def url(alice):
+    """The address of a new document owned by Alice."""
+    created = alice.post("/api/documents", json={"title": "Plan"})
+    assert created.status_code == 201
+    return f"/api/documents/{created.json()['id']}"
+
+
+def test_must_log_in(login):
+    assert TestClient(app).get("/api/documents").status_code == 401
+
+
+def test_formatting_survives_save_and_reopen(alice, url):
+    content = {"ops": [{"insert": "Bold", "attributes": {"bold": True}},
+                       {"insert": "\n", "attributes": {"header": 1}},
+                       {"insert": "Item"}, {"insert": "\n", "attributes": {"list": "bullet"}}]}
+    assert alice.put(url, json={"content": content, "base_version": 1}).status_code == 200
+    assert alice.get(url).json()["content"] == content
+
+
+def test_unsupported_content_is_rejected(alice, url):
+    for content in ("just text", text("x", color="red"), {"ops": [{"insert": {"image": "x"}}]}):
+        assert alice.put(url, json={"content": content, "base_version": 1}).status_code == 422
+
+
+def test_rename_and_empty_title(alice, url):
+    assert alice.patch(url, json={"title": "  New name "}).json()["title"] == "New name"
+    assert alice.patch(url, json={"title": "   "}).status_code == 422
+
+
+def test_document_is_private_until_shared(alice, bob, url):
+    assert bob.get(url).status_code == 404
+    assert bob.put(url, json={"content": text("hi"), "base_version": 1}).status_code == 404
+    alice.post(f"{url}/shares", json={"user_id": BOB})
+    assert bob.get(url).status_code == 200
+
+
+def test_shared_user_can_edit_but_not_rename_or_share(alice, bob, url):
+    alice.post(f"{url}/shares", json={"user_id": BOB})
+    assert bob.put(url, json={"content": text("From Bob"), "base_version": 1}).status_code == 200
+    assert alice.get(url).json()["content"] == text("From Bob")
+    assert bob.patch(url, json={"title": "Mine now"}).status_code == 403
+    assert bob.post(f"{url}/shares", json={"user_id": CAROL}).status_code == 403
+
+
+def test_owned_and_shared_are_marked_differently(alice, bob, url):
+    alice.post(f"{url}/shares", json={"user_id": BOB})
+    document_id = alice.get(url).json()["id"]
+    for browser, is_owner in ((alice, True), (bob, False)):
+        found = [d for d in browser.get("/api/documents").json() if d["id"] == document_id]
+        assert found[0]["is_owner"] is is_owner
+        assert found[0]["owner_name"] == "Alice"
+
+
+def test_removing_a_share_removes_access(alice, bob, url):
+    alice.post(f"{url}/shares", json={"user_id": BOB})
+    assert alice.delete(f"{url}/shares/{BOB}").status_code == 204
+    assert bob.get(url).status_code == 404
+
+
+def test_second_save_is_warned_then_can_overwrite(alice, bob, url):
+    alice.post(f"{url}/shares", json={"user_id": BOB})
+    # Both have version 1 open. Bob saves first.
+    assert bob.put(url, json={"content": text("Bob"), "base_version": 1}).status_code == 200
+    warned = alice.put(url, json={"content": text("Alice"), "base_version": 1})
+    assert warned.status_code == 409
+    assert alice.get(url).json()["content"] == text("Bob")  # nothing was overwritten
+    # Alice has been warned and chooses to keep hers.
+    latest = warned.json()["detail"]["current_version"]
+    assert alice.put(url, json={"content": text("Alice"), "base_version": latest}).status_code == 200
+    assert bob.get(url).json()["content"] == text("Alice")
+
+
+def upload(browser, name, data):
+    return browser.post("/api/documents/import", files={"file": (name, data)})
+
+
+def test_upload_markdown_keeps_formatting(alice):
+    created = upload(alice, "Notes.md", b"# Big\n\nSome **bold** and *italic*\n\n- one\n\n1. first\n")
+    assert created.status_code == 201
+    assert created.json()["title"] == "Notes"
+    assert created.json()["content"]["ops"] == [
+        {"insert": "Big"}, {"insert": "\n", "attributes": {"header": 1}},
+        {"insert": "Some "}, {"insert": "bold", "attributes": {"bold": True}}, {"insert": " and "},
+        {"insert": "italic", "attributes": {"italic": True}}, {"insert": "\n"},
+        {"insert": "one"}, {"insert": "\n", "attributes": {"list": "bullet"}},
+        {"insert": "first"}, {"insert": "\n", "attributes": {"list": "ordered"}},
+    ]
+
+
+def test_upload_word_keeps_formatting_and_reports_tables(alice):
+    word = docx.Document()
+    word.add_heading("Report", level=2)
+    word.add_paragraph("").add_run("Important").underline = True
+    word.add_paragraph("Step", style="List Number")
+    word.add_table(rows=1, cols=1)
+    file = io.BytesIO()
+    word.save(file)
+    created = upload(alice, "report.DOCX", file.getvalue()).json()
+    assert created["notes"] == ["Tables were skipped."]
+    assert created["content"]["ops"] == [
+        {"insert": "Report"}, {"insert": "\n", "attributes": {"header": 2}},
+        {"insert": "Important", "attributes": {"underline": True}}, {"insert": "\n"},
+        {"insert": "Step"}, {"insert": "\n", "attributes": {"list": "ordered"}},
+    ]
+
+
+def test_uploaded_text_file_can_be_edited(alice):
+    created = upload(alice, "a.txt", "Caf\u00e9\r\nline 2".encode()).json()
+    assert "".join(op["insert"] for op in created["content"]["ops"]) == "Caf\u00e9\nline 2\n"
+    address = f"/api/documents/{created['id']}"
+    assert alice.put(address, json={"content": text("Edited"), "base_version": 1}).status_code == 200
+
+
+@pytest.mark.parametrize("name, data", [
+    ("photo.png", b"abc"),              # wrong type
+    ("empty.txt", b""),                 # empty
+    ("spaces.txt", b"  \n "),           # no text
+    ("fake.docx", b"not a word file"),  # damaged
+    ("binary.txt", b"\x80\x81\xfe"),   # not text
+    ("big.txt", b"a" * (5 * 1024 * 1024 + 1)),
+])
+def test_bad_uploads_get_a_clear_error(alice, name, data):
+    response = upload(alice, name, data)
+    assert response.status_code == 400
+    assert isinstance(response.json()["detail"], str)
