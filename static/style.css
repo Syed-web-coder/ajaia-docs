@@ -28,7 +28,8 @@ button.avatar:hover { background: #28429f; }
 
 /* ---------- Top bar ---------- */
 .top { display: flex; align-items: center; gap: 12px; min-height: 64px; padding: 8px 16px; }
-.logo { display: grid; padding: 2px; border: 0; border-radius: 8px; background: none; }
+.logo { flex: none; }
+#back { flex: none; }
 .brand { font-size: 20px; color: var(--muted); }
 #search { flex: 1; min-width: 0; max-width: 640px; margin: 0 auto; padding: 12px 22px; border: 0; border-radius: 24px; background: #edf1f9; font: inherit; }
 .document-info { flex: 1; min-width: 0; }
@@ -43,7 +44,7 @@ button.avatar:hover { background: #28429f; }
 
 /* Each screen shows only its own parts of the top bar. */
 body[data-screen="loading"] .top, body[data-screen="login"] .top { display: none; }
-body[data-screen="list"] :is(.document-info, #share, #history) { display: none; }
+body[data-screen="list"] :is(#back, .document-info, #share, #history) { display: none; }
 body[data-screen="editor"] :is(.brand, #search) { display: none; }
 
 #message, #note { max-width: 816px; margin: 8px auto; padding: 10px 16px; border-radius: 8px; background: #fdecea; color: #8c1d18; }
@@ -123,7 +124,8 @@ dialog h2 { font-size: 20px; margin-bottom: 6px; }
 .choices { display: grid; gap: 10px; }
 
 @media (max-width: 760px) {
-  .brand { display: none; }
+  .brand, body[data-screen="editor"] .logo, #back span { display: none; }
+  #back { padding: 8px 14px; }
   .history { grid-template-columns: 1fr; grid-template-rows: 130px 1fr; }
   #share { padding: 10px 14px; }
   .title-line { flex-wrap: wrap; gap: 0 8px; }

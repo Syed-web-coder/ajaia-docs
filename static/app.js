@@ -64,6 +64,7 @@ async function attempt(action) {
 }
 
 function showScreen(name) {
+  for (const dialog of document.querySelectorAll("dialog[open]")) dialog.close();
   document.body.dataset.screen = name; // style.css uses this to change the top bar
   for (const screen of ["login", "list", "editor"]) $(screen + "-screen").hidden = screen !== name;
 }
@@ -121,7 +122,8 @@ $("login-form").onsubmit = (event) => {
   attempt(async () => {
     me = await api("POST", "/api/login", { email: $("email").value, password: $("password").value });
     $("password").value = "";
-    await showList();
+    showUser();
+    await openAddress();
   });
 };
 
@@ -129,9 +131,35 @@ $("logout").onclick = async () => {
   if (!(await okToLeave())) return;
   await attempt(async () => {
     await api("POST", "/api/logout");
+    setAddress("");
     await showLogin();
   });
 };
+
+// ---------- Address bar ----------
+// The open document is part of the address, so refresh and the browser's Back button work.
+
+function setAddress(hash) {
+  if (location.hash !== hash) history.pushState(null, "", location.pathname + hash);
+}
+
+// Show the screen that the address asks for.
+async function openAddress() {
+  const id = location.hash.match(/^#doc=(\d+)$/)?.[1];
+  if (!id) return showList();
+  try {
+    await openDocument(id);
+  } catch (error) {
+    if (error.status !== 401) await showList(); // deleted, or not shared with this user
+    throw error;
+  }
+}
+
+window.addEventListener("popstate", async () => {
+  if (!me) return;
+  if (await okToLeave()) await attempt(openAddress);
+  else setAddress(`#doc=${doc.id}`);
+});
 
 // ---------- Document lists ----------
 
@@ -225,9 +253,9 @@ function deleteButton(entry) {
 async function showList() {
   doc = null;
   unsaved = false;
+  setAddress("");
   document.title = "Ajaia Docs";
   $("search").value = "";
-  showUser();
   if (!$("templates").children.length) await drawTemplates();
   documents = await api("GET", "/api/documents");
   drawLists();
@@ -284,6 +312,7 @@ async function openDocument(id) {
 
 function showEditor(opened) {
   doc = opened;
+  setAddress(`#doc=${doc.id}`);
   conflict = false;
   keepPrevious = false;
   clearTimeout(saveTimer);
@@ -491,5 +520,6 @@ attempt(async () => {
     if (error.status === 401) return showLogin();
     throw error;
   }
-  await showList();
+  showUser();
+  await openAddress();
 });
