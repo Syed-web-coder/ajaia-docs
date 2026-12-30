@@ -63,5 +63,5 @@ def setup_database() -> None:
         session.add_all([alice, bob, carol])
         session.flush()  # gives alice an id
         session.add(Document(owner_id=alice.id, title="Welcome",
-                             content={"ops": [{"insert": "Hello! Edit me and press Save.\n"}]}))
+                             content={"ops": [{"insert": "Hello! Edit me. Changes save by themselves.\n"}]}))
         session.commit()

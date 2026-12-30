@@ -15,8 +15,10 @@ class Attributes(BaseModel):
     bold: Optional[bool] = None
     italic: Optional[bool] = None
     underline: Optional[bool] = None
+    strike: Optional[bool] = None
     header: Optional[Literal[1, 2, 3]] = None
     list: Optional[Literal["ordered", "bullet"]] = None
+    align: Optional[Literal["center", "right", "justify"]] = None  # left is the default
 
 
 class Piece(BaseModel):

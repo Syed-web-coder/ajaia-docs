@@ -84,6 +84,7 @@ def summary_json(document: Document, user: User, session: Session) -> dict:
         "is_owner": document.owner_id == user.id,
         "owner_name": session.get(User, document.owner_id).name,
         "updated_at": updated.isoformat(),
+        "preview": "".join(piece["insert"] for piece in document.content["ops"])[:300],
     }
 
 

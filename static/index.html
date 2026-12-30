@@ -4,14 +4,33 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Ajaia Docs</title>
+  <link rel="icon" href="/static/logo.svg">
   <link href="https://cdn.jsdelivr.net/npm/quill@2.0.3/dist/quill.snow.css" rel="stylesheet">
   <link href="/static/style.css" rel="stylesheet">
 </head>
-<body>
+<body data-screen="loading">
+  <!-- The top bar. style.css shows the right parts for each screen. -->
   <header class="top">
-    <strong>Ajaia Docs</strong>
-    <span id="who"></span>
-    <button id="logout" hidden>Switch user</button>
+    <button id="back" class="logo" title="All documents" aria-label="All documents">
+      <img src="/static/logo.svg" alt="" width="36" height="36">
+    </button>
+    <span class="brand">Ajaia Docs</span>
+    <input id="search" type="search" placeholder="Search documents" aria-label="Search documents">
+
+    <div class="document-info">
+      <div class="title-line">
+        <input id="title" aria-label="Document title" maxlength="200">
+        <span id="status" class="muted" role="status"></span>
+        <button id="retry" class="danger" hidden></button>
+      </div>
+      <span id="owner-note" class="muted"></span>
+    </div>
+
+    <button id="share">
+      <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M9 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8Zm0 2c-3.3 0-7 1.7-7 4.5V20h14v-1.5C16 15.7 12.3 14 9 14Zm10-3V8h-2v3h-3v2h3v3h2v-3h3v-2h-3Z"/></svg>
+      Share
+    </button>
+    <button id="logout" class="avatar"></button>
   </header>
 
   <p id="message" role="alert" hidden></p>
@@ -19,53 +38,83 @@
 
   <!-- Screen 1: pick a test user -->
   <main id="login-screen" hidden>
-    <h1>Who are you?</h1>
-    <p>These are test accounts, so there is no password.</p>
-    <div id="users" class="cards"></div>
+    <img src="/static/logo.svg" alt="" width="56" height="56">
+    <h1>Welcome to Ajaia Docs</h1>
+    <p class="muted">Choose a test account. No password is needed.</p>
+    <div id="users"></div>
   </main>
 
   <!-- Screen 2: the document lists -->
   <main id="list-screen" hidden>
-    <div class="row">
-      <button id="create" class="primary">+ Blank document</button>
-      <button id="upload">Upload a file</button>
-      <input id="file" type="file" accept=".txt,.md,.docx" hidden>
-      <span class="muted">.txt, .md or .docx, up to 5 MB. It becomes a new document you can edit.</span>
+    <section class="start">
+      <div class="inside">
+        <h2>Start a new document</h2>
+        <div class="tiles">
+          <button id="create"><span class="tile">+</span>Blank document</button>
+          <button id="upload"><span class="tile">&uarr;</span><span id="upload-label">Upload a file</span></button>
+          <input id="file" type="file" accept=".txt,.md,.docx" hidden>
+          <p class="muted">Upload a .txt, .md or .docx file, up to 5 MB.<br>It becomes a new document you can edit.</p>
+        </div>
+      </div>
+    </section>
+    <div class="inside">
+      <h2>My documents</h2>
+      <ul id="owned" class="documents"></ul>
+      <h2>Shared with me</h2>
+      <ul id="shared" class="documents"></ul>
     </div>
-    <h2>My documents</h2>
-    <ul id="owned" class="documents"></ul>
-    <h2>Shared with me</h2>
-    <ul id="shared" class="documents"></ul>
   </main>
 
   <!-- Screen 3: the editor -->
   <main id="editor-screen" hidden>
-    <div class="row">
-      <button id="back">&larr; Documents</button>
-      <input id="title" aria-label="Document title" maxlength="200">
-      <span id="status" role="status"></span>
-      <button id="share">Share</button>
-      <button id="save" class="primary">Save</button>
+    <div id="toolbar" role="toolbar" aria-label="Formatting">
+      <span class="ql-formats">
+        <button id="undo" type="button" title="Undo (Ctrl+Z)" aria-label="Undo"><svg viewBox="0 0 18 18"><path class="ql-stroke" fill="none" d="M6 4 3 7l3 3M3 7h7a4 4 0 0 1 0 8H7"/></svg></button>
+        <button id="redo" type="button" title="Redo (Ctrl+Y)" aria-label="Redo"><svg viewBox="0 0 18 18"><path class="ql-stroke" fill="none" d="m12 4 3 3-3 3m3-3H8a4 4 0 0 0 0 8h3"/></svg></button>
+        <button id="print" type="button" title="Print" aria-label="Print"><svg viewBox="0 0 18 18"><path class="ql-stroke" fill="none" d="M5 6V3h8v3M5 13H3V6h12v7h-2M5 11h8v4H5z"/></svg></button>
+      </span>
+      <span class="ql-formats">
+        <select class="ql-header" title="Text style">
+          <option value="1"></option><option value="2"></option><option value="3"></option><option selected></option>
+        </select>
+      </span>
+      <span class="ql-formats">
+        <button class="ql-bold" title="Bold (Ctrl+B)"></button>
+        <button class="ql-italic" title="Italic (Ctrl+I)"></button>
+        <button class="ql-underline" title="Underline (Ctrl+U)"></button>
+        <button class="ql-strike" title="Strikethrough"></button>
+      </span>
+      <span class="ql-formats">
+        <button class="ql-align" value="" title="Align left"></button>
+        <button class="ql-align" value="center" title="Align centre"></button>
+        <button class="ql-align" value="right" title="Align right"></button>
+        <button class="ql-align" value="justify" title="Justify"></button>
+      </span>
+      <span class="ql-formats">
+        <button class="ql-list" value="bullet" title="Bulleted list"></button>
+        <button class="ql-list" value="ordered" title="Numbered list"></button>
+        <button class="ql-clean" title="Clear formatting"></button>
+      </span>
     </div>
-    <p id="owner-note" class="muted"></p>
     <div id="editor"></div>
+    <div id="words"></div>
   </main>
 
   <dialog id="share-dialog">
     <h2>Share this document</h2>
     <p class="muted">People you add can read and edit. Only you can rename or share it.</p>
     <ul id="people"></ul>
-    <button id="share-close">Done</button>
+    <button id="share-close" class="primary">Done</button>
   </dialog>
 
   <dialog id="conflict-dialog">
     <h2>Someone else saved first</h2>
     <p>This document was saved by someone else after you opened it. Which version should be kept?</p>
-    <div class="row">
+    <div class="choices">
       <button id="load-latest">Load their version (lose my changes)</button>
       <button id="keep-mine" class="danger">Save mine over theirs</button>
+      <button id="conflict-cancel" class="quiet">Decide later</button>
     </div>
-    <button id="conflict-cancel">Decide later</button>
   </dialog>
 
   <script src="https://cdn.jsdelivr.net/npm/quill@2.0.3/dist/quill.js"></script>

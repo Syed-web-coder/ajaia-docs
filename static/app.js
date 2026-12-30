@@ -3,6 +3,7 @@ const $ = (id) => document.getElementById(id);
 
 let me = null;        // the logged-in user
 let doc = null;       // the open document
+let documents = [];   // everything on the home page
 let unsaved = false;  // true when there are edits that are not saved
 let saving = null;    // the save that is on its way, if there is one
 let saveTimer = null; // counts down to the next autosave
@@ -13,9 +14,8 @@ const quill = new Quill("#editor", {
   theme: "snow",
   placeholder: "Start writing...",
   // Only these formats are allowed, so pasted colours, images and links are dropped.
-  formats: ["bold", "italic", "underline", "header", "list"],
-  modules: { toolbar: [[{ header: [1, 2, 3, false] }], ["bold", "italic", "underline"],
-                       [{ list: "ordered" }, { list: "bullet" }]] },
+  formats: ["bold", "italic", "underline", "strike", "header", "list", "align"],
+  modules: { toolbar: "#toolbar" }, // the buttons are in index.html
 });
 
 // ---------- Helpers ----------
@@ -63,13 +63,24 @@ async function attempt(action) {
 }
 
 function showScreen(name) {
+  document.body.dataset.screen = name; // style.css uses this to change the top bar
   for (const screen of ["login", "list", "editor"]) $(screen + "-screen").hidden = screen !== name;
 }
 
 function setUnsaved(value) {
   unsaved = value;
   $("status").textContent = value ? "Unsaved changes" : "Saved";
+  $("retry").hidden = true;
 }
+
+// Show "Not saved" with a button to try again.
+function setSaveFailed(buttonText) {
+  $("status").textContent = "Not saved";
+  $("retry").textContent = buttonText;
+  $("retry").hidden = false;
+}
+
+const initial = (name) => name[0].toUpperCase();
 
 // Save before leaving the document. Ask only if saving didn't work.
 async function okToLeave() {
@@ -85,12 +96,13 @@ async function showLogin() {
   me = null;
   doc = null;
   unsaved = false;
-  $("who").textContent = "";
-  $("logout").hidden = true;
   const users = await api("GET", "/api/users");
   $("users").replaceChildren(...users.map((user) => {
     const button = document.createElement("button");
-    button.textContent = user.name;
+    const avatar = document.createElement("span");
+    avatar.className = "avatar";
+    avatar.textContent = initial(user.name);
+    button.append(avatar, user.name);
     button.onclick = () => attempt(async () => {
       me = await api("POST", "/api/login", { user_id: user.id });
       await showList();
@@ -121,13 +133,17 @@ function fillList(element, documents, emptyText) {
   element.replaceChildren(...documents.map((entry) => {
     const item = document.createElement("li");
     const button = document.createElement("button");
-    const title = document.createElement("span");
+    const preview = document.createElement("span");
+    const title = document.createElement("strong");
     const info = document.createElement("span");
-    title.textContent = entry.title; // textContent never runs HTML, so titles are safe to show
+    preview.className = "preview";
+    preview.textContent = entry.preview; // textContent never runs HTML, so this is safe to show
+    preview.setAttribute("aria-hidden", "true");
+    title.textContent = entry.title;
     info.className = "muted";
-    const when = new Date(entry.updated_at).toLocaleString();
-    info.textContent = entry.is_owner ? when : `Owner: ${entry.owner_name} · ${when}`;
-    button.append(title, info);
+    const when = new Date(entry.updated_at).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
+    info.textContent = entry.is_owner ? when : `${entry.owner_name} · ${when}`;
+    button.append(preview, title, info);
     button.onclick = () => attempt(() => openDocument(entry.id));
     item.append(button);
     return item;
@@ -137,13 +153,31 @@ function fillList(element, documents, emptyText) {
 async function showList() {
   doc = null;
   unsaved = false;
-  $("who").textContent = me.name;
-  $("logout").hidden = false;
-  const documents = await api("GET", "/api/documents");
-  fillList($("owned"), documents.filter((d) => d.is_owner), "Nothing yet. Create your first document above.");
-  fillList($("shared"), documents.filter((d) => !d.is_owner), "Nobody has shared a document with you yet.");
+  document.title = "Ajaia Docs";
+  $("search").value = "";
+  showUser();
+  documents = await api("GET", "/api/documents");
+  drawLists();
   showScreen("list");
 }
+
+function showUser() {
+  $("logout").textContent = initial(me.name);
+  $("logout").title = `${me.name} (${me.email}). Click to switch user.`;
+  $("logout").setAttribute("aria-label", `Signed in as ${me.name}. Switch user`);
+}
+
+// Draw both lists, keeping only titles that match the search box.
+function drawLists() {
+  const words = $("search").value.trim().toLowerCase();
+  const found = documents.filter((d) => d.title.toLowerCase().includes(words));
+  fillList($("owned"), found.filter((d) => d.is_owner),
+    words ? "No matching documents." : "Nothing yet. Create your first document above.");
+  fillList($("shared"), found.filter((d) => !d.is_owner),
+    words ? "No matching documents." : "Nobody has shared a document with you yet.");
+}
+
+$("search").oninput = drawLists;
 
 $("create").onclick = () => attempt(async () => {
   showEditor(await api("POST", "/api/documents", { title: "Untitled document" }));
@@ -157,7 +191,7 @@ $("file").onchange = () => attempt(async () => {
   form.append("file", $("file").files[0]);
   $("file").value = ""; // so the same file can be chosen again
   $("upload").disabled = true;
-  $("upload").textContent = "Uploading...";
+  $("upload-label").textContent = "Uploading...";
   try {
     const created = await api("POST", "/api/documents/import", form);
     showEditor(created);
@@ -165,7 +199,7 @@ $("file").onchange = () => attempt(async () => {
     $("note").hidden = false;
   } finally {
     $("upload").disabled = false;
-    $("upload").textContent = "Upload a file";
+    $("upload-label").textContent = "Upload a file";
   }
 });
 
@@ -183,12 +217,31 @@ function showEditor(opened) {
   $("title").readOnly = !doc.is_owner;
   $("share").hidden = !doc.is_owner;
   $("owner-note").textContent = doc.is_owner
-    ? "You own this document." : `Shared with you by ${doc.owner_name}. You can edit the text.`;
+    ? "Owned by you" : `Shared by ${doc.owner_name} · you can edit`;
+  document.title = `${doc.title} - Ajaia Docs`;
   quill.setContents(doc.content);
   quill.history.clear(); // so Undo can't bring back the previous document
   setUnsaved(false);
+  countWords();
+  fitTitle();
   showScreen("editor");
+  window.scrollTo(0, 0);
 }
+
+function countWords() {
+  const words = quill.getText().split(/\s+/).filter(Boolean).length;
+  $("words").textContent = words === 1 ? "1 word" : `${words} words`;
+}
+
+// Make the title box as wide as its text.
+function fitTitle() {
+  $("title").style.width = `${Math.min(Math.max($("title").value.length + 2, 10), 60)}ch`;
+}
+$("title").oninput = fitTitle;
+
+$("undo").onclick = () => quill.history.undo();
+$("redo").onclick = () => quill.history.redo();
+$("print").onclick = () => window.print();
 
 // Autosave: wait until the user stops typing for 2 seconds, then save.
 function autosaveIn(seconds) {
@@ -197,6 +250,7 @@ function autosaveIn(seconds) {
 }
 
 quill.on("text-change", (delta, old, source) => {
+  countWords();
   if (source !== "user") return;
   setUnsaved(true);
   autosaveIn(2);
@@ -221,7 +275,7 @@ async function sendSave() {
     setUnsaved(JSON.stringify(sent) !== JSON.stringify(quill.getContents()));
     if (unsaved) autosaveIn(2);
   } catch (error) {
-    $("status").textContent = "Not saved";
+    setSaveFailed(error.status === 409 ? "Choose a version" : "Try again");
     if (error.status === 409) {
       conflict = true; // autosave stops until the user chooses a version
       latestVersion = error.detail.current_version;
@@ -233,7 +287,7 @@ async function sendSave() {
   }
 }
 
-$("save").onclick = () => attempt(save);
+$("retry").onclick = () => attempt(save);
 
 document.addEventListener("keydown", (event) => {
   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s") {
@@ -249,11 +303,13 @@ $("title").onchange = () => attempt(async () => {
   try {
     const renamed = await api("PATCH", `/api/documents/${doc.id}`, { title: $("title").value });
     doc.title = renamed.title;
+    document.title = `${doc.title} - Ajaia Docs`;
   } catch (error) {
     if (error.status === 422) error.message = "The title can't be empty.";
     throw error;
   } finally {
     if (doc) $("title").value = doc.title; // after a failure, go back to the old title
+    fitTitle();
   }
 });
 $("title").onkeydown = (event) => { if (event.key === "Enter") $("title").blur(); };
