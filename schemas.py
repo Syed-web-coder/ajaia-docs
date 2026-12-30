@@ -9,6 +9,11 @@ MAX_CHARACTERS = 500_000
 Title = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
 
 
+Colour = Annotated[str, StringConstraints(pattern=r"^#[0-9a-fA-F]{6}$")]
+# Only web, email and phone links. This blocks "javascript:" links, which could run code.
+Link = Annotated[str, StringConstraints(pattern=r"^(https?://|mailto:|tel:)\S+$|^about:blank$", max_length=2000)]
+
+
 class Attributes(BaseModel):
     """The only formatting we support. Anything else is rejected."""
     model_config = ConfigDict(extra="forbid")
@@ -17,8 +22,14 @@ class Attributes(BaseModel):
     underline: Optional[bool] = None
     strike: Optional[bool] = None
     header: Optional[Literal[1, 2, 3]] = None
-    list: Optional[Literal["ordered", "bullet"]] = None
+    list: Optional[Literal["ordered", "bullet", "checked", "unchecked"]] = None
+    indent: Optional[Literal[1, 2, 3, 4, 5, 6, 7, 8]] = None
     align: Optional[Literal["center", "right", "justify"]] = None  # left is the default
+    font: Optional[Literal["Georgia", "Times New Roman", "Verdana", "Courier New"]] = None  # or Arial
+    size: Optional[Literal["8pt", "9pt", "10pt", "12pt", "14pt", "18pt", "24pt", "30pt", "36pt"]] = None  # or 11
+    color: Optional[Colour] = None
+    background: Optional[Colour] = None
+    link: Optional[Link] = None
 
 
 class Piece(BaseModel):

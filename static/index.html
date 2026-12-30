@@ -21,8 +21,9 @@
         <input id="title" aria-label="Document title" maxlength="200">
         <span id="status" class="muted" role="status"></span>
         <button id="retry" class="danger" hidden></button>
+        <span id="owner-note" class="muted"></span>
       </div>
-      <span id="owner-note" class="muted"></span>
+      <nav id="menus" role="menubar" aria-label="Menus"></nav> <!-- filled by menus.js -->
     </div>
 
     <button id="history" title="Version history" aria-label="Version history">
@@ -84,17 +85,35 @@
         <button id="undo" type="button" title="Undo (Ctrl+Z)" aria-label="Undo"><svg viewBox="0 0 18 18"><path class="ql-stroke" fill="none" d="M6 4 3 7l3 3M3 7h7a4 4 0 0 1 0 8H7"/></svg></button>
         <button id="redo" type="button" title="Redo (Ctrl+Y)" aria-label="Redo"><svg viewBox="0 0 18 18"><path class="ql-stroke" fill="none" d="m12 4 3 3-3 3m3-3H8a4 4 0 0 0 0 8h3"/></svg></button>
         <button id="print" type="button" title="Print" aria-label="Print"><svg viewBox="0 0 18 18"><path class="ql-stroke" fill="none" d="M5 6V3h8v3M5 13H3V6h12v7h-2M5 11h8v4H5z"/></svg></button>
+        <select class="zoom" title="Zoom">
+          <option value="50">50%</option><option value="75">75%</option><option value="90">90%</option><option value="100" selected>100%</option><option value="125">125%</option><option value="150">150%</option><option value="200">200%</option>
+        </select>
       </span>
       <span class="ql-formats">
         <select class="ql-header" title="Text style">
-          <option value="1"></option><option value="2"></option><option value="3"></option><option selected></option>
+          <option selected>Normal text</option><option value="1">Heading 1</option><option value="2">Heading 2</option><option value="3">Heading 3</option>
         </select>
+      </span>
+      <span class="ql-formats">
+        <select class="ql-font" title="Font">
+          <option selected>Arial</option><option value="Georgia">Georgia</option><option value="Times New Roman">Times New Roman</option><option value="Verdana">Verdana</option><option value="Courier New">Courier New</option>
+        </select>
+      </span>
+      <span class="ql-formats">
+        <button id="smaller" type="button" title="Smaller text" aria-label="Smaller text">&minus;</button>
+        <select class="ql-size" title="Text size">
+          <option value="8pt">8</option><option value="9pt">9</option><option value="10pt">10</option><option selected>11</option><option value="12pt">12</option><option value="14pt">14</option><option value="18pt">18</option><option value="24pt">24</option><option value="30pt">30</option><option value="36pt">36</option>
+        </select>
+        <button id="bigger" type="button" title="Bigger text" aria-label="Bigger text">+</button>
       </span>
       <span class="ql-formats">
         <button class="ql-bold" title="Bold (Ctrl+B)"></button>
         <button class="ql-italic" title="Italic (Ctrl+I)"></button>
         <button class="ql-underline" title="Underline (Ctrl+U)"></button>
         <button class="ql-strike" title="Strikethrough"></button>
+        <select class="ql-color" title="Text colour"></select>
+        <select class="ql-background" title="Highlight colour"></select>
+        <button class="ql-link" title="Add a link (Ctrl+K)"></button>
       </span>
       <span class="ql-formats">
         <button class="ql-align" value="" title="Align left"></button>
@@ -103,8 +122,11 @@
         <button class="ql-align" value="justify" title="Justify"></button>
       </span>
       <span class="ql-formats">
+        <button class="ql-list" value="check" title="Checklist"></button>
         <button class="ql-list" value="bullet" title="Bulleted list"></button>
         <button class="ql-list" value="ordered" title="Numbered list"></button>
+        <button class="ql-indent" value="-1" title="Less indent"></button>
+        <button class="ql-indent" value="+1" title="More indent"></button>
         <button class="ql-clean" title="Clear formatting"></button>
       </span>
     </div>
@@ -117,6 +139,24 @@
     <p class="muted">People you add can read and edit. Only you can rename or share it.</p>
     <ul id="people"></ul>
     <button id="share-close" class="primary">Done</button>
+  </dialog>
+
+  <dialog id="link-dialog">
+    <h2>Add a link</h2>
+    <form id="link-form" method="dialog">
+      <label>Text <input id="link-text" maxlength="500"></label>
+      <label>Web address <input id="link-url" placeholder="example.com" required maxlength="2000"></label>
+      <div class="row">
+        <button class="primary">Add link</button>
+        <button id="link-cancel" type="button">Cancel</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="info-dialog">
+    <h2 id="info-title"></h2>
+    <dl id="info-list"></dl>
+    <button id="info-close" class="primary">Close</button>
   </dialog>
 
   <dialog id="history-dialog">
@@ -144,5 +184,6 @@
 
   <script src="https://cdn.jsdelivr.net/npm/quill@2.0.3/dist/quill.js"></script>
   <script src="/static/app.js"></script>
+  <script src="/static/menus.js"></script>
 </body>
 </html>

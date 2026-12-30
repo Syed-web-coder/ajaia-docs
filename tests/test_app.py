@@ -85,8 +85,15 @@ def test_formatting_survives_save_and_reopen(alice, url):
 
 
 def test_unsupported_content_is_rejected(alice, url):
-    for content in ("just text", text("x", color="red"), {"ops": [{"insert": {"image": "x"}}]}):
+    for content in ("just text", text("x", color="red"), text("x", link="javascript:alert(1)"), {"ops": [{"insert": {"image": "x"}}]}):
         assert alice.put(url, json={"content": content, "base_version": 1}).status_code == 422
+
+
+def test_rich_formatting_is_kept(alice, url):
+    content = text("x", color="#e60000", background="#ffff00", font="Georgia", size="18pt",
+                   link="https://example.com/a?b=1")
+    assert alice.put(url, json={"content": content, "base_version": 1}).status_code == 200
+    assert alice.get(url).json()["content"] == content
 
 
 def test_rename_and_empty_title(alice, url):

@@ -11,12 +11,41 @@ let conflict = false; // true while the user still has to choose a version
 let keepPrevious = false; // true when the next save replaces text that must stay in the history
 let latestVersion = null; // the version someone else saved, during a conflict
 
+// Teach Quill our fonts, sizes and link rules. schemas.py has the same lists for the server.
+const SIZES = ["8pt", "9pt", "10pt", "", "12pt", "14pt", "18pt", "24pt", "30pt", "36pt"]; // "" is 11, the default
+const Font = Quill.import("attributors/style/font");
+const Size = Quill.import("attributors/style/size");
+const Link = Quill.import("formats/link");
+Font.whitelist = ["Georgia", "Times New Roman", "Verdana", "Courier New"];
+Size.whitelist = SIZES.filter(Boolean);
+Link.sanitize = (address) => {
+  const url = address.trim().replace(/\s/g, "%20");
+  if (/^(https?:\/\/|mailto:|tel:)./i.test(url) && url.length <= 2000) return url.replace(/^[a-z]+:/i, (s) => s.toLowerCase());
+  if (!url || url.length > 1990 || /^[a-z][a-z0-9+.-]*:/i.test(url)) return "about:blank"; // such as "javascript:"
+  return "https://" + url; // "example.com" becomes "https://example.com"
+};
+Quill.register({ "formats/font": Font, "formats/size": Size, "formats/link": Link }, true);
+
 const quill = new Quill("#editor", {
   theme: "snow",
   placeholder: "Start writing...",
-  // Only these formats are allowed, so pasted colours, images and links are dropped.
-  formats: ["bold", "italic", "underline", "strike", "header", "list", "align"],
-  modules: { toolbar: "#toolbar" }, // the buttons are in index.html
+  // Only these formats are allowed, so pasted images and videos are dropped.
+  formats: ["bold", "italic", "underline", "strike", "header", "list", "align", "indent",
+            "font", "size", "color", "background", "link"],
+  modules: { toolbar: { container: "#toolbar", handlers: { link: () => openLinkDialog() } } },
+});
+
+// Pasted text can carry formatting we don't support. Clean it, so the server never refuses a save.
+quill.clipboard.addMatcher(Node.ELEMENT_NODE, (node, delta) => {
+  for (const { attributes } of delta.ops) {
+    if (!attributes) continue;
+    if (attributes.header > 3) attributes.header = 3;
+    if (attributes.indent > 8) attributes.indent = 8;
+    for (const name of ["color", "background"]) {
+      if (name in attributes && !/^#[0-9a-f]{6}$/i.test(attributes[name])) delete attributes[name];
+    }
+  }
+  return delta;
 });
 
 // ---------- Helpers ----------
@@ -176,7 +205,8 @@ function drawPreview(pieces) {
         number = attributes.list === "ordered" ? number + 1 : 0;
         if (attributes.header) line.classList.add("h" + attributes.header);
         if (attributes.align) line.style.textAlign = attributes.align;
-        if (attributes.list) line.prepend(attributes.list === "ordered" ? `${number}. ` : "\u2022 ");
+        const marks = { ordered: `${number}. `, bullet: "\u2022 ", checked: "\u2611 ", unchecked: "\u2610 " };
+        if (attributes.list) line.prepend(marks[attributes.list]);
         page.append(line);
         line = document.createElement("span");
       }
@@ -320,7 +350,7 @@ function showEditor(opened) {
   $("title").readOnly = !doc.is_owner;
   $("share").hidden = !doc.is_owner;
   $("owner-note").textContent = doc.is_owner
-    ? "Owned by you" : `Shared by ${doc.owner_name} · you can edit`;
+    ? "" : `Shared by ${doc.owner_name} · you can edit`;
   document.title = `${doc.title} - Ajaia Docs`;
   quill.setContents(doc.content);
   quill.history.clear(); // so Undo can't bring back the previous document
@@ -345,6 +375,49 @@ $("title").oninput = fitTitle;
 $("undo").onclick = () => quill.history.undo();
 $("redo").onclick = () => quill.history.redo();
 $("print").onclick = () => window.print();
+
+// The − and + buttons beside the text size.
+function stepSize(step) {
+  quill.focus();
+  const now = SIZES.indexOf(quill.getFormat().size || "");
+  const next = SIZES[Math.min(Math.max((now < 0 ? 3 : now) + step, 0), SIZES.length - 1)];
+  quill.format("size", next || false, "user");
+}
+$("smaller").onclick = () => stepSize(-1);
+$("bigger").onclick = () => stepSize(1);
+
+function setZoom(percent) {
+  $("editor").style.zoom = percent / 100;
+  document.querySelector("select.zoom").value = percent;
+  document.querySelector(".zoom .ql-picker-label").dataset.label = `${percent}%`;
+}
+document.querySelector("select.zoom").onchange = (event) => setZoom(event.target.value);
+
+// ---------- Links ----------
+
+let linkRange = null; // where the link will go
+
+function openLinkDialog() {
+  quill.focus();
+  linkRange = quill.getSelection();
+  $("link-text").value = quill.getText(linkRange.index, linkRange.length).trim();
+  $("link-text").disabled = linkRange.length > 0; // selected text keeps its words and formatting
+  $("link-url").value = quill.getFormat(linkRange).link || "";
+  $("link-dialog").showModal();
+  $("link-url").focus();
+}
+
+$("link-form").onsubmit = () => {
+  const link = Link.sanitize($("link-url").value);
+  if (linkRange.length > 0) {
+    quill.formatText(linkRange.index, linkRange.length, "link", link, "user");
+  } else {
+    const words = $("link-text").value.trim() || $("link-url").value.trim();
+    quill.insertText(linkRange.index, words, { link }, "user");
+    quill.setSelection(linkRange.index + words.length, 0);
+  }
+};
+$("link-cancel").onclick = () => $("link-dialog").close();
 
 // Autosave: wait until the user stops typing for 2 seconds, then save.
 function autosaveIn(seconds) {
