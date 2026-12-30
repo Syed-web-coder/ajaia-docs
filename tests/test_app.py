@@ -11,6 +11,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 import docx
 import pytest
 from docx.enum.style import WD_STYLE_TYPE
+from fastapi import WebSocketDisconnect
 from fastapi.testclient import TestClient
 
 from db import DEMO_PASSWORD
@@ -133,14 +134,14 @@ def test_removing_a_share_removes_access(alice, bob, url):
     assert bob.get(url).status_code == 404
 
 
-def test_second_save_is_warned_then_can_overwrite(alice, bob, url):
+def test_save_from_an_old_version_is_refused_until_merged(alice, bob, url):
     alice.post(f"{url}/shares", json={"user_id": BOB})
     # Both have version 1 open. Bob saves first.
     assert bob.put(url, json={"content": text("Bob"), "base_version": 1}).status_code == 200
     warned = alice.put(url, json={"content": text("Alice"), "base_version": 1})
     assert warned.status_code == 409
     assert alice.get(url).json()["content"] == text("Bob")  # nothing was overwritten
-    # Alice has been warned and chooses to keep hers.
+    # The browser merges the texts, then saves again from the latest version.
     latest = warned.json()["detail"]["current_version"]
     assert alice.put(url, json={"content": text("Alice"), "base_version": latest}).status_code == 200
     assert bob.get(url).json()["content"] == text("Alice")
@@ -213,13 +214,56 @@ def test_history_groups_autosaves_and_keeps_the_original(alice, url):
     assert history(alice, url) == ["Hello", "\n"]
 
 
-def test_overwritten_text_stays_in_history(alice, bob, url):
+def test_restoring_keeps_the_replaced_text_in_history(alice, url):
+    alice.put(url, json={"content": text("New"), "base_version": 1})
+    alice.put(url, json={"content": text("Old"), "base_version": 2, "keep_previous": True})
+    assert history(alice, url) == ["Old", "New", "\n"]
+
+
+def test_two_people_typing_together_do_not_flood_the_history(alice, bob, url):
     alice.post(f"{url}/shares", json={"user_id": BOB})
-    alice.put(url, json={"content": text("Alice"), "base_version": 1})
-    bob.put(url, json={"content": text("Bob"), "base_version": 2})
-    assert alice.put(url, json={"content": text("Late"), "base_version": 2}).status_code == 409
-    alice.put(url, json={"content": text("Alice again"), "base_version": 3, "keep_previous": True})
-    assert history(alice, url) == ["Alice again", "Bob", "Alice", "\n"]
+    for version, browser in enumerate([alice, bob, alice, bob], start=1):
+        browser.put(url, json={"content": text(f"save {version}"), "base_version": version})
+    assert history(alice, url) == ["save 4", "\n"]
+
+
+def test_backup_check_returns_only_new_text(alice, bob, url):
+    assert bob.get(f"{url}/live?version=1").status_code == 404  # not shared yet
+    assert alice.get(f"{url}/live?version=1").json()["content"] is None
+    alice.put(url, json={"content": text("Hi"), "base_version": 1})
+    assert alice.get(f"{url}/live?version=1").json()["content"] == text("Hi")
+
+
+def wait_for(socket, kind):
+    """Read messages until one of this type arrives."""
+    while (message := socket.receive_json())["type"] != kind:
+        pass
+    return message
+
+
+def test_socket_pushes_people_text_and_cursors(alice, bob, url):
+    alice.post(f"{url}/shares", json={"user_id": BOB})
+    with alice.websocket_connect(f"{url}/socket?tab=a") as at_alice:
+        wait_for(at_alice, "people")
+        with bob.websocket_connect(f"{url}/socket?tab=b") as at_bob:
+            assert [p["name"] for p in wait_for(at_alice, "people")["people"]] == ["Alice", "Bob"]
+            bob.put(url, json={"content": text("Hi"), "base_version": 1, "tab": "b"})
+            assert wait_for(at_alice, "saved")["content"] == text("Hi")
+            at_bob.send_json({"index": 2, "length": 0})
+            assert wait_for(at_alice, "cursor")["name"] == "Bob"
+        assert [p["name"] for p in wait_for(at_alice, "people")["people"]] == ["Alice"]
+
+
+def test_socket_needs_access_and_closes_when_it_is_removed(alice, bob, url):
+    with pytest.raises(WebSocketDisconnect):
+        with bob.websocket_connect(f"{url}/socket?tab=b"):
+            pass
+    alice.post(f"{url}/shares", json={"user_id": BOB})
+    with bob.websocket_connect(f"{url}/socket?tab=b") as at_bob:
+        wait_for(at_bob, "people")
+        alice.delete(f"{url}/shares/{BOB}")
+        with pytest.raises(WebSocketDisconnect):
+            wait_for(at_bob, "saved")
 
 
 def test_history_is_private(alice, bob, url):

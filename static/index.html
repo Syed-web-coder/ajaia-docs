@@ -29,12 +29,20 @@
     <button id="history" title="Version history" aria-label="Version history">
       <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 12a8 8 0 1 0 2.5-5.8M4 4v4h4M12 8v4l3 2"/></svg>
     </button>
+    <span id="here" role="status"></span>
     <div id="shared-avatars"></div>
     <button id="share">
       <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M9 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8Zm0 2c-3.3 0-7 1.7-7 4.5V20h14v-1.5C16 15.7 12.3 14 9 14Zm10-3V8h-2v3h-3v2h3v3h2v-3h3v-2h-3Z"/></svg>
       Share
     </button>
-    <button id="logout" class="avatar"></button>
+    <div class="menu">
+      <button id="profile" aria-haspopup="true" aria-expanded="false" title="Your account"></button>
+      <div id="profile-panel" class="menu-panel" hidden>
+        <p><strong id="profile-name"></strong><span id="profile-email" class="muted"></span></p>
+        <hr>
+        <button id="logout">Sign out</button>
+      </div>
+    </div>
   </header>
 
   <p id="message" role="alert" hidden></p>
@@ -187,16 +195,6 @@
     <div class="row">
       <button id="restore" class="primary">Restore this version</button>
       <button id="history-close">Close</button>
-    </div>
-  </dialog>
-
-  <dialog id="conflict-dialog">
-    <h2>Someone else saved first</h2>
-    <p>This document was saved by someone else after you opened it. Which version should be used? The other person's text stays in version history either way.</p>
-    <div class="choices">
-      <button id="load-latest">Load their version (lose my changes)</button>
-      <button id="keep-mine" class="danger">Save mine over theirs</button>
-      <button id="conflict-cancel" class="quiet">Decide later</button>
     </div>
   </dialog>
 

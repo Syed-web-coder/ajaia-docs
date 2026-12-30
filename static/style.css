@@ -24,7 +24,11 @@ button.primary { background: var(--blue); border-color: var(--blue); color: #fff
 button.danger { border-color: var(--red); color: var(--red); }
 button.quiet { border-color: transparent; }
 .avatar { display: grid; place-items: center; flex: none; width: 38px; height: 38px; padding: 0; border: 0; border-radius: 50%; background: var(--blue); color: #fff; font-weight: 600; }
-button.avatar:hover { background: #28429f; }
+#profile { display: flex; align-items: center; gap: 9px; padding: 4px 16px 4px 5px; border-color: transparent; }
+#profile:hover, #profile[aria-expanded="true"] { background: #e4e9f4; }
+#profile .avatar { width: 32px; height: 32px; font-size: 15px; }
+#profile-panel { right: 0; left: auto; }
+#profile-panel p { display: grid; gap: 2px; margin: 0; padding: 8px 18px; }
 
 /* ---------- Top bar ---------- */
 .top { display: flex; align-items: center; gap: 12px; min-height: 64px; padding: 8px 16px; }
@@ -55,7 +59,7 @@ button.avatar:hover { background: #28429f; }
 
 /* Each screen shows only its own parts of the top bar. */
 body[data-screen="loading"] .top, body[data-screen="login"] .top { display: none; }
-body[data-screen="list"] :is(#back, .document-info, #share, #history, #shared-avatars) { display: none; }
+body[data-screen="list"] :is(#back, .document-info, #share, #history, #shared-avatars, #here) { display: none; }
 body[data-screen="editor"] :is(.brand, #search) { display: none; }
 
 #message, #note { max-width: 816px; margin: 8px auto; padding: 10px 16px; border-radius: 8px; background: #fdecea; color: #8c1d18; }
@@ -138,6 +142,10 @@ code { color: var(--text); font-size: 14px; user-select: all; }
 #editor .ql-editor h3 { font-size: 18px; color: #434343; }
 #words { position: fixed; left: 20px; bottom: 16px; padding: 6px 14px; border-radius: 16px; background: #fff; box-shadow: 0 1px 4px #0003; font-size: 13px; }
 
+#cursors { position: absolute; inset: 0; pointer-events: none; }
+.cursor { position: absolute; width: 2px; }
+.cursor > span { position: absolute; bottom: 100%; left: 0; padding: 1px 6px; border-radius: 4px 4px 4px 0; color: #fff; font: 11px/1.4 system-ui, sans-serif; white-space: nowrap; }
+
 /* ---------- Pop-ups ---------- */
 dialog { width: min(480px, 92vw); padding: 24px; border: 0; border-radius: 14px; box-shadow: 0 10px 40px #0005; }
 dialog::backdrop { background: #0006; }
@@ -156,6 +164,8 @@ dialog h2 { font-size: 20px; margin-bottom: 6px; }
 #share-message { margin: 12px 0 0; padding: 10px 14px; border-radius: 8px; background: #e3f4ea; color: #14532d; font-size: 14px; }
 #share-message.failed { background: #fdecea; color: #8c1d18; overflow-wrap: anywhere; }
 .share-buttons { display: flex; justify-content: space-between; margin-top: 24px; }
+#here { color: #14532d; font-size: 14px; white-space: nowrap; }
+#here:not(:empty)::before { content: ""; display: inline-block; width: 9px; height: 9px; margin-right: 7px; border-radius: 50%; background: #22a55b; }
 #shared-avatars { display: flex; }
 #shared-avatars .avatar { width: 30px; height: 30px; margin-left: -6px; border: 2px solid var(--background); font-size: 13px; }
 .row { display: flex; gap: 10px; margin-top: 16px; }
@@ -171,13 +181,14 @@ dialog h2 { font-size: 20px; margin-bottom: 6px; }
 #info-list { display: grid; grid-template-columns: auto auto; gap: 10px 32px; margin: 16px 0 20px; font-size: 14px; }
 #info-list dt { font-weight: 500; }
 #info-list dd { margin: 0; color: var(--muted); }
-.choices { display: grid; gap: 10px; }
 
 @media (max-width: 760px) {
   .brand, #menus, #shared-avatars, body[data-screen="editor"] .logo, #back span { display: none; }
   #back { padding: 8px 14px; }
   .history { grid-template-columns: 1fr; grid-template-rows: 130px 1fr; }
   #share { padding: 10px 14px; }
+  #profile { padding: 3px; }
+  #profile > span:not(.avatar) { display: none; }
   .title-line { flex-wrap: wrap; gap: 0 8px; }
   #editor .ql-editor { min-height: 70vh; padding: 28px 22px; }
   #editor .ql-editor.ql-blank::before { left: 22px; right: 22px; }
@@ -185,7 +196,7 @@ dialog h2 { font-size: 20px; margin-bottom: 6px; }
 
 /* Printing shows only the document. */
 @media print {
-  .top, #toolbar, #words, #message, #note { display: none !important; }
+  .top, #toolbar, #words, #cursors, #message, #note { display: none !important; }
   body[data-screen="editor"] { background: #fff; }
   #editor { margin: 0; max-width: none; zoom: 1 !important; }
   #editor .ql-editor { padding: 0; border: 0; }

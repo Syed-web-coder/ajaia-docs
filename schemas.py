@@ -66,6 +66,7 @@ class CreateRequest(BaseModel):
 class SaveRequest(BaseModel):
     content: Content
     base_version: int  # the version the user had open when they started editing
+    tab: str = Field(default="", max_length=50)  # which browser tab is saving
     keep_previous: bool = False  # always add a new history entry (used when replacing text)
 
 

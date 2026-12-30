@@ -129,7 +129,7 @@ function showGuide() {
     ["Share", "Click Share and choose a person. They can read and edit."],
     ["See what's left to do", "Insert a checklist. Open items from all documents show on the home page."],
     ["Get old text back", "Click the clock, choose a version, then Restore."],
-    ["Someone else saved first?", "You choose which version to use. Both stay in the history."],
+    ["Work together", "Share a document and type at the same time. Changes are combined for you."],
   ]);
 }
 

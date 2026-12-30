@@ -8,15 +8,17 @@ let tasks = [];       // unticked checklist items from all documents
 let unsaved = false;  // true when there are edits that are not saved
 let saving = null;    // the save that is on its way, if there is one
 let saveTimer = null; // counts down to the next autosave
-let conflict = false; // true while the user still has to choose a version
+let base = null;      // the text both we and the server had at doc.version
+let saveNumber = 0;   // goes up with every save, so a late live update can be recognised
+let lostSave = null;  // a save whose answer never arrived (the connection dropped)
 let keepPrevious = false; // true when the next save replaces text that must stay in the history
-let latestVersion = null; // the version someone else saved, during a conflict
 
 // Teach Quill our fonts, sizes and link rules. schemas.py has the same lists for the server.
 const SIZES = ["8pt", "9pt", "10pt", "", "12pt", "14pt", "18pt", "24pt", "30pt", "36pt"]; // "" is 11, the default
 const Font = Quill.import("attributors/style/font");
 const Size = Quill.import("attributors/style/size");
 const Link = Quill.import("formats/link");
+const Delta = Quill.import("delta"); // describes a change to a text
 Font.whitelist = ["Georgia", "Times New Roman", "Verdana", "Courier New"];
 Size.whitelist = SIZES.filter(Boolean);
 Link.sanitize = (address) => {
@@ -33,7 +35,10 @@ const quill = new Quill("#editor", {
   // Only these formats are allowed, so pasted images and videos are dropped.
   formats: ["bold", "italic", "underline", "strike", "header", "list", "align", "indent",
             "font", "size", "color", "background", "link"],
-  modules: { toolbar: { container: "#toolbar", handlers: { link: () => openLinkDialog() } } },
+  modules: {
+    toolbar: { container: "#toolbar", handlers: { link: () => openLinkDialog() } },
+    history: { userOnly: true }, // Undo only undoes your own typing, not other people's
+  },
 });
 
 // Pasted text can carry formatting we don't support. Clean it, so the server never refuses a save.
@@ -95,6 +100,7 @@ async function attempt(action) {
 
 function showScreen(name) {
   for (const dialog of document.querySelectorAll("dialog[open]")) dialog.close();
+  if (name !== "editor") disconnect();
   document.body.dataset.screen = name; // style.css uses this to change the top bar
   for (const screen of ["login", "list", "editor"]) $(screen + "-screen").hidden = screen !== name;
 }
@@ -118,7 +124,7 @@ const initial = (name) => name[0].toUpperCase();
 async function saveNow() {
   clearTimeout(saveTimer);
   await Promise.resolve(saving).catch(() => {});
-  if (unsaved && !conflict) await attempt(save);
+  if (unsaved) await attempt(save);
 }
 
 // Save before leaving the document. Ask only if saving didn't work.
@@ -158,6 +164,7 @@ $("login-form").onsubmit = (event) => {
 };
 
 $("logout").onclick = async () => {
+  showProfilePanel(false);
   if (!(await okToLeave())) return;
   await attempt(async () => {
     await api("POST", "/api/logout");
@@ -338,10 +345,22 @@ async function showList() {
 }
 
 function showUser() {
-  $("logout").textContent = initial(me.name);
-  $("logout").title = `${me.name} (${me.email}). Click to sign out.`;
-  $("logout").setAttribute("aria-label", `Signed in as ${me.name}. Sign out`);
+  const name = document.createElement("span");
+  name.textContent = me.name;
+  $("profile").replaceChildren(makeAvatar(me.name), name);
+  $("profile-name").textContent = me.name;
+  $("profile-email").textContent = me.email;
 }
+
+function showProfilePanel(open) {
+  $("profile-panel").hidden = !open;
+  $("profile").setAttribute("aria-expanded", String(open));
+}
+$("profile").onclick = () => showProfilePanel($("profile-panel").hidden);
+document.addEventListener("mousedown", (event) => {
+  if (!event.target.closest("#profile, #profile-panel")) showProfilePanel(false);
+});
+document.addEventListener("keydown", (event) => { if (event.key === "Escape") showProfilePanel(false); });
 
 // Draw both lists, keeping only titles that match the search box.
 function drawLists() {
@@ -388,8 +407,8 @@ async function openDocument(id) {
 function showEditor(opened) {
   doc = opened;
   setAddress(`#doc=${doc.id}`);
-  conflict = false;
   keepPrevious = false;
+  lostSave = null;
   clearTimeout(saveTimer);
   $("title").value = doc.title;
   $("title").readOnly = !doc.is_owner;
@@ -399,12 +418,14 @@ function showEditor(opened) {
     ? "" : `Shared by ${doc.owner_name} · you can edit`;
   document.title = `${doc.title} - Ajaia Docs`;
   quill.setContents(doc.content);
+  base = quill.getContents();
   quill.history.clear(); // so Undo can't bring back the previous document
   setUnsaved(false);
   countWords();
   fitTitle();
   showScreen("editor");
   window.scrollTo(0, 0);
+  connect();
 }
 
 function countWords() {
@@ -436,6 +457,7 @@ function setZoom(percent) {
   $("editor").style.zoom = percent / 100;
   document.querySelector("select.zoom").value = percent;
   document.querySelector(".zoom .ql-picker-label").dataset.label = `${percent}%`;
+  drawCursors();
 }
 document.querySelector("select.zoom").onchange = (event) => setZoom(event.target.value);
 
@@ -465,52 +487,228 @@ $("link-form").onsubmit = () => {
 };
 $("link-cancel").onclick = () => $("link-dialog").close();
 
-// Autosave: wait until the user stops typing for 2 seconds, then save.
+// Autosave: wait until the user stops typing for a moment, then save.
+// When someone else is here, don't wait for a pause: send the text a few times a second.
+const together = () => $("here").textContent !== "";
 function autosaveIn(seconds) {
   clearTimeout(saveTimer);
-  if (!conflict) saveTimer = setTimeout(() => attempt(save), seconds * 1000);
+  saveTimer = setTimeout(() => {
+    saveTimer = null;
+    attempt(save);
+  }, seconds * 1000);
+}
+
+function autosaveSoon() {
+  if (!together()) autosaveIn(2);             // typing again restarts the 2 seconds
+  else if (!saveTimer) autosaveIn(0.15);      // typing again does not delay it
 }
 
 quill.on("text-change", (delta, old, source) => {
   countWords();
   if (source !== "user") return;
   setUnsaved(true);
-  autosaveIn(2);
+  setUnsaved(true);
+  autosaveSoon();
 });
 
 // Only one save runs at a time. A second call waits for the first one.
 function save() {
   if (!doc) return;
   clearTimeout(saveTimer);
+  saveTimer = null;
   if (!saving) saving = sendSave().finally(() => { saving = null; });
   return saving;
 }
 
 async function sendSave() {
   $("status").textContent = "Saving...";
-  const sent = quill.getContents();
+  saveNumber += 1;
+  const id = doc.id;
+  let sent;
   try {
-    const saved = await api("PUT", `/api/documents/${doc.id}`, {
-      content: sent, base_version: doc.version, keep_previous: keepPrevious,
-    });
-    doc.version = saved.version;
-    keepPrevious = false;
-    conflict = false;
-    // If the user kept typing during the save, those words still need saving.
-    setUnsaved(JSON.stringify(sent) !== JSON.stringify(quill.getContents()));
-    if (unsaved) autosaveIn(2);
-  } catch (error) {
-    setSaveFailed(error.status === 409 ? "Choose a version" : "Try again");
-    if (error.status === 409) {
-      conflict = true; // autosave stops until the user chooses a version
-      latestVersion = error.detail.current_version;
-      $("conflict-dialog").showModal();
-      return;
+    // If someone else saved first, merge their text into ours and try again.
+    for (let tries = 0; ; tries += 1) {
+      sent = quill.getContents();
+      try {
+        const saved = await api("PUT", `/api/documents/${id}`, {
+          content: sent, base_version: doc.version, keep_previous: keepPrevious, tab: TAB,
+        });
+        doc.version = saved.version;
+        break;
+      } catch (error) {
+        if (error.status !== 409 || tries === 5) throw error;
+        const latest = await api("GET", `/api/documents/${id}`);
+        merge(latest.content, latest.version);
+      }
     }
-    if (!error.status) autosaveIn(10); // the connection dropped, so try again soon
+    base = sent;
+    lostSave = null;
+    keepPrevious = false;
+    // If the user kept typing during the save, those words still need saving.
+    setUnsaved(base.diff(quill.getContents()).ops.length > 0);
+    if (unsaved) autosaveSoon();
+    else sendCursor();
+    if (missedUpdate) checkLive();
+  } catch (error) {
+    setSaveFailed("Try again");
+    if (!error.status) { // the connection dropped, so try again soon
+      lostSave = sent;
+      autosaveIn(10);
+    }
     throw error;
   }
 }
+
+// ---------- Working together ----------
+
+// Bring someone else's saved text into the editor without losing what we typed.
+// We know the last text we both had (base), so we can work out both changes:
+// what they did and what we did. Quill adjusts their change to fit around ours.
+function merge(content, version) {
+  const theirText = new Delta(content.ops);
+  if (lostSave && lostSave.diff(theirText).ops.length === 0) {
+    base = lostSave; // it is our own save, which did reach the server
+    lostSave = null;
+  }
+  const theirs = base.diff(theirText);
+  const ours = base.diff(quill.getContents());
+  quill.updateContents(ours.transform(theirs, false)); // the cursor stays where it was
+  base = theirText;
+  doc.version = version;
+}
+
+const TAB = Math.random().toString(36).slice(2); // tells this browser tab apart from others
+let socket = null;        // the open connection to the server
+let missedUpdate = false; // new text arrived while we were busy saving
+let liveTimer = null;
+
+function drawPeopleHere(names) {
+  const others = [...new Set(names)].filter((name) => name !== me?.name);
+  const text = others.length === 0 ? "" : others.length === 1 ? `${others[0]} is here` : `${others.join(" and ")} are here`;
+  if ($("here").textContent !== text) $("here").textContent = text;
+}
+
+// Open the connection for this document. If it breaks, try again after 2 seconds.
+function connect() {
+  disconnect();
+  const id = doc.id;
+  const mine = new WebSocket(`${location.origin.replace(/^http/, "ws")}/api/documents/${id}/socket?tab=${TAB}`);
+  socket = mine;
+  mine.onopen = () => { checkLive(); sendCursor(); };
+  mine.onmessage = (event) => {
+    if (socket === mine) receive(JSON.parse(event.data));
+  };
+  mine.onclose = () => {
+    if (socket !== mine) return; // we closed it ourselves
+    disconnect();
+    checkLive(); // finds out if we lost access
+    setTimeout(() => { if (doc?.id === id && !socket) connect(); }, 2000);
+  };
+}
+
+function disconnect() {
+  const old = socket;
+  socket = null;
+  old?.close();
+  drawPeopleHere([]);
+  cursors.clear();
+  drawCursors();
+}
+
+function receive(message) {
+  if (message.type === "people") {
+    drawPeopleHere(message.people.map((person) => person.name));
+    const tabs = message.people.map((person) => person.tab);
+    for (const tab of cursors.keys()) if (!tabs.includes(tab)) cursors.delete(tab);
+    drawCursors();
+    sendCursor(); // so someone who just arrived sees where we are
+  } else if (message.type === "saved") {
+    if (saving) missedUpdate = true; // look again when our own save is done
+    else if (message.version > doc.version) merge(message.content, message.version);
+  } else if (message.type === "cursor") {
+    cursors.set(message.tab, message);
+    drawCursors();
+  }
+}
+
+// A backup every few seconds, in case the connection missed something.
+async function checkLive() {
+  clearTimeout(liveTimer);
+  if (!doc) return;
+  const id = doc.id;
+  try {
+    if (!document.hidden) { // a tab in the background doesn't need updates
+      missedUpdate = false;
+      const numberBefore = saveNumber;
+      const latest = await api("GET", `/api/documents/${id}/live?version=${doc.version}`);
+      if (doc?.id !== id) return; // the user has moved on to another document
+      // Ignore the text if we saved in the meantime, because it could be our own.
+      if (latest.content && latest.version > doc.version) {
+        if (!saving && saveNumber === numberBefore) merge(latest.content, latest.version);
+        else missedUpdate = true;
+      }
+      if (!doc.is_owner && latest.title !== doc.title) {
+        doc.title = latest.title;
+        $("title").value = latest.title;
+        fitTitle();
+      }
+    }
+  } catch (error) {
+    if (doc?.id !== id) return;
+    if (error.status === 404 || error.status === 401) {
+      unsaved = false;
+      clearTimeout(saveTimer);
+      await attempt(showList);
+      showMessage("You no longer have access to that document. It was deleted, or sharing was removed.");
+      return;
+    }
+  }
+  clearTimeout(liveTimer);
+  liveTimer = setTimeout(checkLive, missedUpdate ? 200 : 5000);
+}
+document.addEventListener("visibilitychange", () => { if (!document.hidden) checkLive(); });
+
+// ---------- Other people's cursors ----------
+
+const cursors = new Map(); // {tab: {name, index, length}}
+const cursorLayer = document.createElement("div");
+cursorLayer.id = "cursors";
+quill.container.append(cursorLayer);
+
+// Only send our cursor when everything is saved. Otherwise the others don't have
+// the same text yet, and the position would point to the wrong place.
+function sendCursor() {
+  const range = quill.getSelection();
+  if (range && !unsaved && socket?.readyState === WebSocket.OPEN) {
+    socket.send(JSON.stringify({ index: range.index, length: range.length }));
+  }
+}
+
+function drawCursors() {
+  const zoom = Number($("editor").style.zoom || 1);
+  cursorLayer.replaceChildren(...[...cursors.values()].map((cursor) => {
+    const place = quill.getBounds(Math.min(cursor.index + cursor.length, quill.getLength() - 1));
+    const line = document.createElement("span");
+    const name = document.createElement("span");
+    line.className = "cursor";
+    line.style.left = `${place.left / zoom}px`;
+    line.style.top = `${place.top / zoom}px`;
+    line.style.height = `${place.height / zoom}px`;
+    line.style.background = name.style.background = colourOf(cursor.name);
+    name.textContent = cursor.name;
+    line.append(name);
+    return line;
+  }));
+}
+
+quill.on("selection-change", sendCursor);
+quill.on("text-change", (change) => {
+  if (!cursors.size) return;
+  for (const cursor of cursors.values()) cursor.index = change.transformPosition(cursor.index);
+  drawCursors();
+});
+window.addEventListener("resize", drawCursors);
+
 
 $("retry").onclick = () => attempt(save);
 
@@ -541,22 +739,6 @@ $("title").onkeydown = (event) => { if (event.key === "Enter") $("title").blur()
 
 // The browser's own warning when closing the tab with unsaved changes.
 window.addEventListener("beforeunload", (event) => { if (unsaved) event.preventDefault(); });
-
-// ---------- Save conflict ----------
-
-$("load-latest").onclick = () => {
-  $("conflict-dialog").close();
-  attempt(() => openDocument(doc.id));
-};
-
-$("keep-mine").onclick = () => {
-  $("conflict-dialog").close();
-  doc.version = latestVersion; // "I have seen their version, and I still want mine"
-  keepPrevious = true;         // their version stays in the history
-  attempt(save);
-};
-
-$("conflict-cancel").onclick = () => $("conflict-dialog").close();
 
 // ---------- Version history ----------
 
@@ -591,7 +773,7 @@ $("history").onclick = async () => {
   });
 };
 
-// Restoring is a normal save of the old text, so the "someone else saved" check still protects it.
+// Restoring is a normal save of the old text. The text it replaces stays in the history.
 $("restore").onclick = () => {
   $("history-dialog").close();
   quill.setContents(oldVersion.getContents());
@@ -606,12 +788,14 @@ $("history-close").onclick = () => $("history-dialog").close();
 let everyone = []; // all users except me
 let sharedIds = []; // who already has access
 
+// The same person always gets the same colour. Blue is left out, because it is the app's own colour.
+const colourOf = (name) => ["#0b7a5e", "#a83279", "#b3541e", "#6a3fb5", "#8a6500"][name.charCodeAt(0) % 5];
+
 function makeAvatar(name) {
   const avatar = document.createElement("span");
   avatar.className = "avatar";
   avatar.textContent = initial(name);
-  // The same person always gets the same colour.
-  avatar.style.background = ["#3454d1", "#a83279", "#1d7a5f", "#b3541e", "#6a3fb5"][name.charCodeAt(0) % 5];
+  avatar.style.background = colourOf(name);
   return avatar;
 }
 

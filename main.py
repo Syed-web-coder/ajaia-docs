@@ -5,13 +5,16 @@ from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from fastapi import Depends, FastAPI, HTTPException, Request, UploadFile
+from fastapi import (Depends, FastAPI, HTTPException, Request, UploadFile, WebSocket,
+                     WebSocketDisconnect)
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import delete, or_, select, text, update
 from sqlalchemy.orm import Session
 from starlette.middleware.sessions import SessionMiddleware
 
+import live
 from db import (DEMO_PASSWORD, DEMO_USERS, Document, Password, Share, User, Version, engine,
                 setup_database)
 from importer import MAX_FILE_BYTES, ImportProblem, import_file
@@ -28,6 +31,7 @@ PREVIEW_CHARACTERS = 600
 UNUSED_HASH = hash_password(secrets.token_hex(16))  # checked when an email does not exist
 EMPTY_CONTENT = {"ops": [{"insert": "\n"}]}
 HISTORY_GAP = timedelta(minutes=10)  # one person's saves within this time share one history entry
+HISTORY_GAP_OTHER_PERSON = timedelta(minutes=1)
 
 
 @asynccontextmanager
@@ -94,8 +98,8 @@ def record_history(document: Document, content: dict, user: User, keep_previous:
                    session: Session) -> None:
     """Remember this save. Call it before the document itself is changed.
 
-    Autosave runs every few seconds, so quick saves by the same person update their
-    last entry. Someone else's entry and the original text are never replaced.
+    Autosave runs every few seconds, so saves close together share one entry.
+    The original text always keeps its own entry.
     """
     now = datetime.now(timezone.utc)
     newest = session.scalars(
@@ -105,10 +109,14 @@ def record_history(document: Document, content: dict, user: User, keep_previous:
         session.add(Version(document_id=document.id, saved_by=document.owner_id,
                             saved_at=as_utc(document.updated_at), content=document.content))
         session.flush()  # so the original gets the lower id
-    can_update = (len(newest) == 2 and not keep_previous and newest[0].saved_by == user.id
-                  and now - as_utc(newest[0].saved_at) < HISTORY_GAP)
+    # When two people type together their saves alternate, so a change of person
+    # starts a new entry only after a minute, not on every save.
+    same_person = newest and newest[0].saved_by == user.id
+    gap = HISTORY_GAP if same_person else HISTORY_GAP_OTHER_PERSON
+    can_update = (len(newest) == 2 and not keep_previous and now - as_utc(newest[0].saved_at) < gap)
     if can_update:
         newest[0].content = content
+        newest[0].saved_by = user.id
     else:
         session.add(Version(document_id=document.id, saved_by=user.id, saved_at=now, content=content))
 
@@ -269,6 +277,49 @@ def open_document(document_id: int, user: User = Depends(current_user),
     return full_json(find_document(document_id, user, session), user, session)
 
 
+@app.get("/api/documents/{document_id}/live")
+def live_updates(document_id: int, version: int, user: User = Depends(current_user),
+                 session: Session = Depends(get_session)):
+    """A backup for the WebSocket below: the browser asks every few seconds if it missed anything."""
+    document = find_document(document_id, user, session)
+    changed = document.version > version
+    return {"title": document.title, "version": document.version,
+            "content": document.content if changed else None}
+
+
+def name_if_allowed(document_id: int, user_id: int) -> str | None:
+    """The user's name if they may open this document, otherwise None."""
+    with Session(engine) as session:
+        user = session.get(User, user_id)
+        try:
+            find_document(document_id, user, session) if user else None
+        except HTTPException:
+            return None
+        return user.name if user else None
+
+
+@app.websocket("/api/documents/{document_id}/socket")
+async def document_socket(socket: WebSocket, document_id: int, tab: str = ""):
+    """A connection that stays open while someone has the document open."""
+    name = await run_in_threadpool(name_if_allowed, document_id, socket.session.get("user_id") or 0)
+    if name is None or not tab or len(tab) > 50:
+        await socket.close(code=1008)
+        return
+    await socket.accept()
+    await live.join(document_id, socket, name, tab)
+    try:
+        while True:  # the only thing a browser sends is where its cursor is
+            message = await socket.receive_json()
+            place = (message.get("index"), message.get("length")) if isinstance(message, dict) else ()
+            if len(place) == 2 and all(type(number) is int and number >= 0 for number in place):
+                await live.broadcast(document_id, {"type": "cursor", "name": name, "tab": tab,
+                                                   "index": place[0], "length": place[1]}, tab)
+    except (WebSocketDisconnect, ValueError, RuntimeError):  # closed, or sent something that isn't JSON
+        pass
+    finally:
+        await live.leave(document_id, socket)
+
+
 @app.patch("/api/documents/{document_id}")
 def rename_document(document_id: int, body: TitleRequest, user: User = Depends(current_user),
                     session: Session = Depends(get_session)):
@@ -303,6 +354,8 @@ def save_document(document_id: int, body: SaveRequest, user: User = Depends(curr
             "message": "Someone else saved this document after you opened it",
             "current_version": document.version,
         })
+    live.run_soon(live.broadcast, document_id, {
+        "type": "saved", "version": document.version, "content": document.content}, body.tab)
     return full_json(document, user, session)
 
 
@@ -314,6 +367,7 @@ def delete_document(document_id: int, user: User = Depends(current_user),
     session.execute(delete(Share).where(Share.document_id == document_id))
     session.execute(delete(Document).where(Document.id == document_id))
     session.commit()
+    live.run_soon(live.disconnect, document_id, None)
 
 
 # ---------- Version history ----------
@@ -369,3 +423,5 @@ def remove_share(document_id: int, user_id: int, user: User = Depends(current_us
     find_owned_document(document_id, user, session)
     session.execute(delete(Share).where(Share.document_id == document_id, Share.user_id == user_id))
     session.commit()
+    if person := session.get(User, user_id):
+        live.run_soon(live.disconnect, document_id, person.name)
