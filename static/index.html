@@ -29,6 +29,7 @@
     <button id="history" title="Version history" aria-label="Version history">
       <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 12a8 8 0 1 0 2.5-5.8M4 4v4h4M12 8v4l3 2"/></svg>
     </button>
+    <div id="shared-avatars"></div>
     <button id="share">
       <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M9 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8Zm0 2c-3.3 0-7 1.7-7 4.5V20h14v-1.5C16 15.7 12.3 14 9 14Zm10-3V8h-2v3h-3v2h3v3h2v-3h3v-2h-3Z"/></svg>
       Share
@@ -137,11 +138,25 @@
     <div id="words"></div>
   </main>
 
-  <dialog id="share-dialog">
-    <h2>Share this document</h2>
-    <p class="muted">People you add can read and edit. Only you can rename or share it.</p>
-    <ul id="people"></ul>
-    <button id="share-close" class="primary">Done</button>
+  <dialog id="share-dialog" aria-labelledby="share-title">
+    <h2 id="share-title"></h2>
+    <input id="share-search" type="search" placeholder="Add people by name or email" aria-label="Add people by name or email" autocomplete="off">
+    <ul id="share-matches" class="people"></ul>
+    <p id="share-message" role="status" hidden></p>
+
+    <h3>People with access</h3>
+    <ul id="people" class="people"></ul>
+
+    <h3>General access</h3>
+    <div class="person">
+      <span class="avatar lock" aria-hidden="true"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg></span>
+      <span class="who"><strong>Restricted</strong><span class="muted">Only the people listed above can open this document, even with the link.</span></span>
+    </div>
+
+    <div class="share-buttons">
+      <button id="copy-link">Copy link</button>
+      <button id="share-close" class="primary">Done</button>
+    </div>
   </dialog>
 
   <dialog id="link-dialog">

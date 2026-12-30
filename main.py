@@ -124,6 +124,14 @@ def preview(content: dict) -> list:
     return pieces
 
 
+def people_with_access(document_id: int, session: Session) -> list[User]:
+    """Everyone the document is shared with, not counting the owner."""
+    return session.scalars(
+        select(User).join(Share, Share.user_id == User.id)
+        .where(Share.document_id == document_id).order_by(User.name)
+    ).all()
+
+
 def summary_json(document: Document, user: User, session: Session) -> dict:
     """What the document list needs."""
     return {
@@ -131,6 +139,7 @@ def summary_json(document: Document, user: User, session: Session) -> dict:
         "title": document.title,
         "is_owner": document.owner_id == user.id,
         "owner_name": session.get(User, document.owner_id).name,
+        "shared_with": [person.name for person in people_with_access(document.id, session)],
         "updated_at": as_utc(document.updated_at).isoformat(),
         "preview": preview(document.content),
     }
@@ -337,11 +346,7 @@ def open_version(document_id: int, version_id: int, user: User = Depends(current
 def list_shares(document_id: int, user: User = Depends(current_user),
                 session: Session = Depends(get_session)):
     find_owned_document(document_id, user, session)
-    people = session.scalars(
-        select(User).join(Share, Share.user_id == User.id)
-        .where(Share.document_id == document_id).order_by(User.name)
-    )
-    return [user_json(person) for person in people]
+    return [user_json(person) for person in people_with_access(document_id, session)]
 
 
 @app.post("/api/documents/{document_id}/shares", status_code=201)

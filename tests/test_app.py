@@ -10,6 +10,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 
 import docx
 import pytest
+from docx.enum.style import WD_STYLE_TYPE
 from fastapi.testclient import TestClient
 
 from db import DEMO_PASSWORD
@@ -123,6 +124,7 @@ def test_owned_and_shared_are_marked_differently(alice, bob, url):
         found = [d for d in browser.get("/api/documents").json() if d["id"] == document_id]
         assert found[0]["is_owner"] is is_owner
         assert found[0]["owner_name"] == "Alice"
+        assert found[0]["shared_with"] == ["Bob"]
 
 
 def test_removing_a_share_removes_access(alice, bob, url):
@@ -271,3 +273,18 @@ def test_upload_markdown_checklist(alice):
     created = upload(alice, "todo.md", b"- [ ] open\n- [x] done\n").json()
     assert [op["attributes"]["list"] for op in created["content"]["ops"] if "attributes" in op] == [
         "unchecked", "checked"]
+
+
+def test_upload_word_ignores_invisible_lists_and_finds_custom_headings(alice):
+    word = docx.Document()
+    custom = word.styles.add_style("My heading", WD_STYLE_TYPE.PARAGRAPH)
+    custom.base_style = word.styles["Heading 2"]
+    word.add_paragraph("Part A", style="My heading")
+    broken = word.add_paragraph("Not a list")  # points to a list that doesn't exist
+    broken._p.get_or_add_pPr().get_or_add_numPr().get_or_add_numId().val = 999
+    file = io.BytesIO()
+    word.save(file)
+    assert upload(alice, "a.docx", file.getvalue()).json()["content"]["ops"] == [
+        {"insert": "Part A"}, {"insert": "\n", "attributes": {"header": 2}},
+        {"insert": "Not a list"}, {"insert": "\n"},
+    ]

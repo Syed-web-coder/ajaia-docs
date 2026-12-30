@@ -127,11 +127,31 @@ def word_list_type(paragraph, document) -> str | None:
     try:
         table = document.part.numbering_part.element
         abstract_id = table.num_having_numId(numbering.numId.val).abstractNumId.val
-        found = table.xpath(f'w:abstractNum[@w:abstractNumId="{abstract_id}"]'
-                            f'/w:lvl[@w:ilvl="{level}"]/w:numFmt/@w:val')
+        place = f'w:abstractNum[@w:abstractNumId="{abstract_id}"]/w:lvl[@w:ilvl="{level}"]'
+        kind = table.xpath(f"{place}/w:numFmt/@w:val")
+        mark = table.xpath(f"{place}/w:lvlText/@w:val")
     except (KeyError, NotImplementedError):  # the numbering table is missing or incomplete
-        return "bullet"
-    return "bullet" if not found or found[0] == "bullet" else "ordered"
+        return None
+    # Word also uses "lists" with no visible mark, for spacing. Those are normal text.
+    if not kind or kind[0] == "none" or (mark and not mark[0].strip()):
+        return None
+    return "bullet" if kind[0] == "bullet" else "ordered"
+
+
+def word_heading(paragraph) -> int | None:
+    """Heading level 1 to 3, or None for normal text."""
+    style = paragraph.style
+    if style is not None and style.name == "Title":
+        return 1
+    while style is not None:  # a custom style can be based on a heading
+        if style.name.startswith("Heading ") and style.name[8:].isdigit():
+            return min(int(style.name[8:]), 3)
+        style = style.base_style
+    # Some files mark headings with an outline level: 0 is heading 1, and 9 is normal text.
+    level = paragraph._p.xpath("w:pPr/w:outlineLvl/@w:val")
+    if not level and paragraph.style is not None:
+        level = paragraph.style.element.xpath("w:pPr/w:outlineLvl/@w:val")
+    return min(int(level[0]) + 1, 3) if level and int(level[0]) < 9 else None
 
 
 def word_pieces(paragraph) -> list:
@@ -170,12 +190,9 @@ def read_docx(data: bytes):
             if TABLES_SKIPPED not in notes:
                 notes.append(TABLES_SKIPPED)
             continue
-        style = item.style.name if item.style is not None else ""
         block = None
-        if style == "Title":
-            block = {"header": 1}
-        elif style.startswith("Heading ") and style[8:].isdigit():
-            block = {"header": min(int(style[8:]), 3)}
+        if level := word_heading(item):
+            block = {"header": level}
         elif list_type := word_list_type(item, document):
             block = {"list": list_type}
         add_line(ops, word_pieces(item), block)

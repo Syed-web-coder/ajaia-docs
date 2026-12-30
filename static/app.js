@@ -295,8 +295,12 @@ function fillList(element, documents, emptyText) {
     title.textContent = entry.title;
     info.className = "muted";
     const when = new Date(entry.updated_at).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
-    info.textContent = entry.is_owner ? when : `${entry.owner_name} · ${when}`;
-    button.append(drawPreview(entry.preview), title, info);
+    info.textContent = entry.is_owner ? when : `Owner: ${entry.owner_name} · ${when}`;
+    const access = document.createElement("span");
+    access.className = "muted";
+    access.textContent = !entry.is_owner ? "You can edit"
+      : entry.shared_with.length ? `Shared with ${entry.shared_with.join(", ")}` : "Only you";
+    button.append(drawPreview(entry.preview), title, info, access);
     button.onclick = () => attempt(() => openDocument(entry.id));
     item.append(button);
     if (entry.is_owner) item.append(deleteButton(entry));
@@ -390,6 +394,7 @@ function showEditor(opened) {
   $("title").value = doc.title;
   $("title").readOnly = !doc.is_owner;
   $("share").hidden = !doc.is_owner;
+  drawSharedAvatars();
   $("owner-note").textContent = doc.is_owner
     ? "" : `Shared by ${doc.owner_name} · you can edit`;
   document.title = `${doc.title} - Ajaia Docs`;
@@ -598,30 +603,136 @@ $("history-close").onclick = () => $("history-dialog").close();
 
 // ---------- Sharing ----------
 
-async function refreshPeople() {
-  const users = await api("GET", "/api/users");
-  const shares = await api("GET", `/api/documents/${doc.id}/shares`);
-  const sharedIds = shares.map((person) => person.id);
-  $("people").replaceChildren(...users.filter((user) => user.id !== me.id).map((user) => {
-    const item = document.createElement("li");
-    const button = document.createElement("button");
-    const hasAccess = sharedIds.includes(user.id);
-    item.textContent = `${user.name} (${user.email})`;
-    button.textContent = hasAccess ? "Remove" : "Share";
-    button.setAttribute("aria-label", `${button.textContent} ${user.name}`);
-    button.onclick = () => attempt(async () => {
-      if (hasAccess) await api("DELETE", `/api/documents/${doc.id}/shares/${user.id}`);
-      else await api("POST", `/api/documents/${doc.id}/shares`, { user_id: user.id });
-      await refreshPeople();
-    });
-    item.append(button);
-    return item;
-  }));
+let everyone = []; // all users except me
+let sharedIds = []; // who already has access
+
+function makeAvatar(name) {
+  const avatar = document.createElement("span");
+  avatar.className = "avatar";
+  avatar.textContent = initial(name);
+  // The same person always gets the same colour.
+  avatar.style.background = ["#3454d1", "#a83279", "#1d7a5f", "#b3541e", "#6a3fb5"][name.charCodeAt(0) % 5];
+  return avatar;
 }
 
+// One row: initial, name, email, and something on the right.
+function personRow(person, right) {
+  const row = document.createElement("li");
+  const who = document.createElement("span");
+  const name = document.createElement("strong");
+  const email = document.createElement("span");
+  row.className = "person";
+  who.className = "who";
+  email.className = "muted";
+  name.textContent = person.id === me.id ? `${person.name} (you)` : person.name;
+  email.textContent = person.email;
+  who.append(name, email);
+  row.append(makeAvatar(person.name), who, ...right);
+  return row;
+}
+
+function label(text) {
+  const element = document.createElement("span");
+  element.className = "muted";
+  element.textContent = text;
+  return element;
+}
+
+function actionButton(text, description, action) {
+  const button = document.createElement("button");
+  button.textContent = text;
+  button.setAttribute("aria-label", description);
+  button.onclick = () => shareAction(action);
+  return button;
+}
+
+function showShareMessage(text, failed = false) {
+  $("share-message").textContent = text;
+  $("share-message").classList.toggle("failed", failed);
+  $("share-message").hidden = !text;
+}
+
+// Errors must show inside the box, because the box covers the normal message area.
+async function shareAction(action) {
+  try {
+    await action();
+  } catch (error) {
+    showShareMessage(error.message, true);
+  }
+}
+
+function drawSharedAvatars() {
+  $("shared-avatars").replaceChildren(...doc.shared_with.map(makeAvatar));
+  $("shared-avatars").title = doc.shared_with.length ? `Shared with ${doc.shared_with.join(", ")}` : "";
+}
+
+async function refreshPeople() {
+  const shared = await api("GET", `/api/documents/${doc.id}/shares`);
+  sharedIds = shared.map((person) => person.id);
+  doc.shared_with = shared.map((person) => person.name);
+  drawSharedAvatars();
+  $("people").replaceChildren(
+    personRow(me, [label("Owner")]),
+    ...shared.map((person) => personRow(person, [
+      label("Editor"),
+      actionButton("Remove", `Remove ${person.name}`, async () => {
+        await api("DELETE", `/api/documents/${doc.id}/shares/${person.id}`);
+        await refreshPeople();
+        showShareMessage(`${person.name} can no longer open this document.`);
+      }),
+    ])),
+  );
+  drawMatches();
+}
+
+// People who can still be added, narrowed down by what was typed.
+function drawMatches() {
+  const words = $("share-search").value.trim().toLowerCase();
+  const found = everyone.filter((person) => !sharedIds.includes(person.id)
+    && `${person.name} ${person.email}`.toLowerCase().includes(words));
+  $("share-matches").replaceChildren(...found.slice(0, 5).map((person) => personRow(person, [
+    actionButton("Add", `Add ${person.name}`, () => addPerson(person)),
+  ])));
+  if (found.length === 0 && words) {
+    const already = everyone.some((person) => sharedIds.includes(person.id)
+      && `${person.name} ${person.email}`.toLowerCase().includes(words));
+    const item = document.createElement("li");
+    item.className = "muted";
+    item.textContent = already ? "This person already has access." : "No account found with that name or email.";
+    $("share-matches").append(item);
+  }
+}
+
+async function addPerson(person) {
+  await api("POST", `/api/documents/${doc.id}/shares`, { user_id: person.id });
+  $("share-search").value = "";
+  await refreshPeople();
+  showShareMessage(`${person.name} can now read and edit this document.`);
+}
+
+$("share-search").oninput = drawMatches;
+$("share-search").onkeydown = (event) => {
+  if (event.key !== "Enter") return;
+  event.preventDefault();
+  $("share-matches").querySelector("button")?.click(); // Enter adds the first match
+};
+
 $("share").onclick = () => attempt(async () => {
+  $("share-title").textContent = `Share "${doc.title}"`;
+  $("share-search").value = "";
+  showShareMessage("");
+  everyone = (await api("GET", "/api/users")).filter((person) => person.id !== me.id);
   await refreshPeople();
   $("share-dialog").showModal();
+});
+
+$("copy-link").onclick = () => shareAction(async () => {
+  try {
+    await navigator.clipboard.writeText(location.href);
+  } catch {
+    throw new Error(`Couldn't copy it. The link is ${location.href}`);
+  }
+  showShareMessage("Link copied. Only people with access can open it.");
 });
 $("share-close").onclick = () => $("share-dialog").close();
 

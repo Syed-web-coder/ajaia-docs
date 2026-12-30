@@ -55,7 +55,7 @@ button.avatar:hover { background: #28429f; }
 
 /* Each screen shows only its own parts of the top bar. */
 body[data-screen="loading"] .top, body[data-screen="login"] .top { display: none; }
-body[data-screen="list"] :is(#back, .document-info, #share, #history) { display: none; }
+body[data-screen="list"] :is(#back, .document-info, #share, #history, #shared-avatars) { display: none; }
 body[data-screen="editor"] :is(.brand, #search) { display: none; }
 
 #message, #note { max-width: 816px; margin: 8px auto; padding: 10px 16px; border-radius: 8px; background: #fdecea; color: #8c1d18; }
@@ -142,8 +142,22 @@ code { color: var(--text); font-size: 14px; user-select: all; }
 dialog { width: min(480px, 92vw); padding: 24px; border: 0; border-radius: 14px; box-shadow: 0 10px 40px #0005; }
 dialog::backdrop { background: #0006; }
 dialog h2 { font-size: 20px; margin-bottom: 6px; }
-#people { margin: 0 0 16px; padding: 0; list-style: none; }
-#people li { display: flex; align-items: center; justify-content: space-between; gap: 20px; padding: 8px 0; }
+#share-dialog { width: min(560px, 94vw); }
+#share-dialog h2 { margin-bottom: 18px; overflow-wrap: anywhere; }
+#share-dialog h3 { margin: 22px 0 6px; font-size: 15px; font-weight: 500; }
+#share-search { width: 100%; padding: 14px 16px; border: 1px solid #aab2c3; border-radius: 8px; font: inherit; }
+.people { margin: 0; padding: 0; list-style: none; }
+.people > .muted { padding: 12px 4px; }
+.person { display: flex; align-items: center; gap: 14px; padding: 9px 4px; }
+.person .who { flex: 1; min-width: 0; display: grid; }
+.person strong { font-weight: 500; }
+.person button { padding: 6px 16px; font-size: 14px; }
+.avatar.lock { background: #e4e9f4; color: var(--muted); }
+#share-message { margin: 12px 0 0; padding: 10px 14px; border-radius: 8px; background: #e3f4ea; color: #14532d; font-size: 14px; }
+#share-message.failed { background: #fdecea; color: #8c1d18; overflow-wrap: anywhere; }
+.share-buttons { display: flex; justify-content: space-between; margin-top: 24px; }
+#shared-avatars { display: flex; }
+#shared-avatars .avatar { width: 30px; height: 30px; margin-left: -6px; border: 2px solid var(--background); font-size: 13px; }
 .row { display: flex; gap: 10px; margin-top: 16px; }
 #history { display: grid; padding: 8px; border: 0; background: none; }
 #history:hover { background: #e4e9f4; }
@@ -160,7 +174,7 @@ dialog h2 { font-size: 20px; margin-bottom: 6px; }
 .choices { display: grid; gap: 10px; }
 
 @media (max-width: 760px) {
-  .brand, #menus, body[data-screen="editor"] .logo, #back span { display: none; }
+  .brand, #menus, #shared-avatars, body[data-screen="editor"] .logo, #back span { display: none; }
   #back { padding: 8px 14px; }
   .history { grid-template-columns: 1fr; grid-template-rows: 130px 1fr; }
   #share { padding: 10px 14px; }
