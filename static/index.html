@@ -83,10 +83,27 @@
       <h2>Open tasks <span id="task-count" class="count"></span></h2>
       <ul id="tasks"></ul>
       <button id="more-tasks" hidden></button>
-      <h2>My documents</h2>
-      <ul id="owned" class="documents"></ul>
-      <h2>Shared with me</h2>
-      <ul id="shared" class="documents"></ul>
+      <div class="filters">
+        <h2>Documents</h2>
+        <select id="filter" aria-label="Show which documents">
+          <option value="all">Owned by anyone</option>
+          <option value="mine">Owned by me</option>
+          <option value="shared">Shared with me</option>
+          <option value="given">Shared by me</option>
+        </select>
+        <select id="sort" aria-label="Sort documents">
+          <option value="recent">Last changed</option>
+          <option value="title">Title A to Z</option>
+        </select>
+      </div>
+      <section id="owned-section">
+        <h3 id="owned-heading">My documents</h3>
+        <ul id="owned" class="documents"></ul>
+      </section>
+      <section id="shared-section">
+        <h3>Shared with me</h3>
+        <ul id="shared" class="documents"></ul>
+      </section>
     </div>
   </main>
 

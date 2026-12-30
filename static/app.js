@@ -169,6 +169,7 @@ $("logout").onclick = async () => {
   await attempt(async () => {
     await api("POST", "/api/logout");
     setAddress("");
+    $("filter").value = "all"; // the next person starts with everything
     await showLogin();
   });
 };
@@ -362,16 +363,27 @@ document.addEventListener("mousedown", (event) => {
 });
 document.addEventListener("keydown", (event) => { if (event.key === "Escape") showProfilePanel(false); });
 
-// Draw both lists, keeping only titles that match the search box.
+// Draw the lists, following the search box, the filter and the sort order.
 function drawLists() {
   const words = $("search").value.trim().toLowerCase();
+  const filter = $("filter").value;
   const found = documents.filter((d) => d.title.toLowerCase().includes(words));
-  fillList($("owned"), found.filter((d) => d.is_owner),
-    words ? "No matching documents." : "Nothing yet. Create your first document above.");
+  // The server already sends the last changed first.
+  if ($("sort").value === "title") {
+    found.sort((a, b) => a.title.localeCompare(b.title, undefined, { numeric: true }));
+  }
+  const mine = found.filter((d) => d.is_owner && (filter !== "given" || d.shared_with.length > 0));
+  $("owned-section").hidden = filter === "shared";
+  $("shared-section").hidden = filter === "mine" || filter === "given";
+  $("owned-heading").textContent = filter === "given" ? "Shared by me" : "My documents";
+  fillList($("owned"), mine, words ? "No matching documents."
+    : filter === "given" ? "You haven't shared any documents yet." : "Nothing yet. Create your first document above.");
   fillList($("shared"), found.filter((d) => !d.is_owner),
     words ? "No matching documents." : "Nobody has shared a document with you yet.");
 }
 
+$("filter").onchange = drawLists;
+$("sort").onchange = drawLists;
 $("search").oninput = drawLists;
 
 $("create").onclick = () => attempt(async () => {
