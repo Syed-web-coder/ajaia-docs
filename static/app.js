@@ -413,7 +413,6 @@ function showEditor(opened) {
   $("title").value = doc.title;
   $("title").readOnly = !doc.is_owner;
   $("share").hidden = !doc.is_owner;
-  drawSharedAvatars();
   $("owner-note").textContent = doc.is_owner
     ? "" : `Shared by ${doc.owner_name} · you can edit`;
   document.title = `${doc.title} - Ajaia Docs`;
@@ -582,10 +581,22 @@ let socket = null;        // the open connection to the server
 let missedUpdate = false; // new text arrived while we were busy saving
 let liveTimer = null;
 
-function drawPeopleHere(names) {
-  const others = [...new Set(names)].filter((name) => name !== me?.name);
-  const text = others.length === 0 ? "" : others.length === 1 ? `${others[0]} is here` : `${others.join(" and ")} are here`;
+// Show who else has this document open right now. Pointing at a circle shows who it is.
+function drawPeopleHere(people) {
+  // One circle per person, even if they have the document open in two tabs.
+  const others = [...new Map(people.map((person) => [person.email, person])).values()]
+    .filter((person) => person.email !== me?.email);
+  const names = others.map((person) => person.name);
+  const text = names.length === 0 ? "" : names.length === 1 ? `${names[0]} is here` : `${names.join(" and ")} are here`;
   if ($("here").textContent !== text) $("here").textContent = text;
+  $("here-avatars").replaceChildren(...others.map((person) => {
+    const avatar = makeAvatar(person.name);
+    avatar.tabIndex = 0; // so the label also works with the keyboard
+    avatar.dataset.label = `${person.name}\n${person.email}`;
+    avatar.setAttribute("role", "img");
+    avatar.setAttribute("aria-label", `${person.name}, ${person.email}, is here now`);
+    return avatar;
+  }));
 }
 
 // Open the connection for this document. If it breaks, try again after 2 seconds.
@@ -617,17 +628,22 @@ function disconnect() {
 
 function receive(message) {
   if (message.type === "people") {
-    drawPeopleHere(message.people.map((person) => person.name));
+    drawPeopleHere(message.people);
     const tabs = message.people.map((person) => person.tab);
     for (const tab of cursors.keys()) if (!tabs.includes(tab)) cursors.delete(tab);
     drawCursors();
     sendCursor(); // so someone who just arrived sees where we are
   } else if (message.type === "saved") {
+    const typist = cursors.get(message.tab);
+    if (typist) typist.movedAt = Date.now(); // typing counts as moving, so their name shows
     if (saving) missedUpdate = true; // look again when our own save is done
     else if (message.version > doc.version) merge(message.content, message.version);
   } else if (message.type === "cursor") {
-    cursors.set(message.tab, message);
+    const before = cursors.get(message.tab);
+    const moved = !before || before.index !== message.index || before.length !== message.length;
+    cursors.set(message.tab, { ...message, movedAt: moved ? Date.now() : before.movedAt });
     drawCursors();
+    setTimeout(drawCursors, LABEL_MS + 50); // hides the name again
   }
 }
 
@@ -670,7 +686,8 @@ document.addEventListener("visibilitychange", () => { if (!document.hidden) chec
 
 // ---------- Other people's cursors ----------
 
-const cursors = new Map(); // {tab: {name, index, length}}
+const LABEL_MS = 2000; // the name shows this long after a cursor moves, so it doesn't cover text
+const cursors = new Map(); // {tab: {name, index, length, movedAt}}
 const cursorLayer = document.createElement("div");
 cursorLayer.id = "cursors";
 quill.container.append(cursorLayer);
@@ -696,6 +713,7 @@ function drawCursors() {
     line.style.height = `${place.height / zoom}px`;
     line.style.background = name.style.background = colourOf(cursor.name);
     name.textContent = cursor.name;
+    name.hidden = Date.now() - cursor.movedAt > LABEL_MS;
     line.append(name);
     return line;
   }));
@@ -845,16 +863,10 @@ async function shareAction(action) {
   }
 }
 
-function drawSharedAvatars() {
-  $("shared-avatars").replaceChildren(...doc.shared_with.map(makeAvatar));
-  $("shared-avatars").title = doc.shared_with.length ? `Shared with ${doc.shared_with.join(", ")}` : "";
-}
-
 async function refreshPeople() {
   const shared = await api("GET", `/api/documents/${doc.id}/shares`);
   sharedIds = shared.map((person) => person.id);
   doc.shared_with = shared.map((person) => person.name);
-  drawSharedAvatars();
   $("people").replaceChildren(
     personRow(me, [label("Owner")]),
     ...shared.map((person) => personRow(person, [

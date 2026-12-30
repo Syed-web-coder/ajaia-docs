@@ -287,32 +287,32 @@ def live_updates(document_id: int, version: int, user: User = Depends(current_us
             "content": document.content if changed else None}
 
 
-def name_if_allowed(document_id: int, user_id: int) -> str | None:
-    """The user's name if they may open this document, otherwise None."""
+def person_if_allowed(document_id: int, user_id: int) -> dict | None:
+    """The user's name and email if they may open this document, otherwise None."""
     with Session(engine) as session:
         user = session.get(User, user_id)
         try:
             find_document(document_id, user, session) if user else None
         except HTTPException:
             return None
-        return user.name if user else None
+        return {"name": user.name, "email": user.email} if user else None
 
 
 @app.websocket("/api/documents/{document_id}/socket")
 async def document_socket(socket: WebSocket, document_id: int, tab: str = ""):
     """A connection that stays open while someone has the document open."""
-    name = await run_in_threadpool(name_if_allowed, document_id, socket.session.get("user_id") or 0)
-    if name is None or not tab or len(tab) > 50:
+    person = await run_in_threadpool(person_if_allowed, document_id, socket.session.get("user_id") or 0)
+    if person is None or not tab or len(tab) > 50:
         await socket.close(code=1008)
         return
     await socket.accept()
-    await live.join(document_id, socket, name, tab)
+    await live.join(document_id, socket, {**person, "tab": tab})
     try:
         while True:  # the only thing a browser sends is where its cursor is
             message = await socket.receive_json()
             place = (message.get("index"), message.get("length")) if isinstance(message, dict) else ()
             if len(place) == 2 and all(type(number) is int and number >= 0 for number in place):
-                await live.broadcast(document_id, {"type": "cursor", "name": name, "tab": tab,
+                await live.broadcast(document_id, {"type": "cursor", "name": person["name"], "tab": tab,
                                                    "index": place[0], "length": place[1]}, tab)
     except (WebSocketDisconnect, ValueError, RuntimeError):  # closed, or sent something that isn't JSON
         pass
@@ -355,7 +355,8 @@ def save_document(document_id: int, body: SaveRequest, user: User = Depends(curr
             "current_version": document.version,
         })
     live.run_soon(live.broadcast, document_id, {
-        "type": "saved", "version": document.version, "content": document.content}, body.tab)
+        "type": "saved", "tab": body.tab,
+        "version": document.version, "content": document.content}, body.tab)
     return full_json(document, user, session)
 
 
@@ -424,4 +425,4 @@ def remove_share(document_id: int, user_id: int, user: User = Depends(current_us
     session.execute(delete(Share).where(Share.document_id == document_id, Share.user_id == user_id))
     session.commit()
     if person := session.get(User, user_id):
-        live.run_soon(live.disconnect, document_id, person.name)
+        live.run_soon(live.disconnect, document_id, person.email)
