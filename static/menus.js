@@ -127,6 +127,7 @@ function showGuide() {
     ["Open a file", "Use File, then Upload a file. It takes .txt, .md and .docx."],
     ["Save", "It saves by itself, 2 seconds after you stop typing."],
     ["Share", "Click Share and choose a person. They can read and edit."],
+    ["See what's left to do", "Insert a checklist. Open items from all documents show on the home page."],
     ["Get old text back", "Click the clock, choose a version, then Restore."],
     ["Someone else saved first?", "You choose which version to use. Both stay in the history."],
   ]);

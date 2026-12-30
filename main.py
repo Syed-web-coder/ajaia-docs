@@ -17,6 +17,7 @@ from db import (DEMO_PASSWORD, DEMO_USERS, Document, Password, Share, User, Vers
 from importer import MAX_FILE_BYTES, ImportProblem, import_file
 from passwords import check_password, hash_password
 from schemas import CreateRequest, LoginRequest, SaveRequest, ShareRequest, TitleRequest
+from tasks import open_tasks
 
 STATIC = Path(__file__).parent / "static"
 # Templates are Markdown files, read by the same code as an uploaded file.
@@ -195,15 +196,30 @@ def me(user: User = Depends(current_user)):
 
 # ---------- Documents ----------
 
-@app.get("/api/documents")
-def list_documents(user: User = Depends(current_user), session: Session = Depends(get_session)):
+def visible_documents(user: User, session: Session):
+    """Everything this user owns or was given access to, newest first."""
     shared_ids = select(Share.document_id).where(Share.user_id == user.id)
-    documents = session.scalars(
+    return session.scalars(
         select(Document)
         .where(or_(Document.owner_id == user.id, Document.id.in_(shared_ids)))
         .order_by(Document.updated_at.desc(), Document.id.desc())
     )
-    return [summary_json(document, user, session) for document in documents]
+
+
+@app.get("/api/documents")
+def list_documents(user: User = Depends(current_user), session: Session = Depends(get_session)):
+    return [summary_json(document, user, session) for document in visible_documents(user, session)]
+
+
+@app.get("/api/tasks")
+def list_tasks(user: User = Depends(current_user), session: Session = Depends(get_session)):
+    """Unticked checklist items from every document this user can open.
+
+    They are read from the documents each time, so they can never be out of date.
+    """
+    return [{"text": task, "document_id": document.id, "document_title": document.title}
+            for document in visible_documents(user, session)
+            for task in open_tasks(document.content)]
 
 
 @app.get("/api/templates")

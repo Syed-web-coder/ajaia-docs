@@ -15,4 +15,4 @@
 
 ## Next steps
 
-- Task, who does it, and by when
+- [ ] Task, who does it, and by when

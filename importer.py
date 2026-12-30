@@ -97,6 +97,11 @@ def read_md(data: bytes):
         elif token.type == "inline":
             pieces = markdown_pieces(token, notes)
             block = {"header": heading} if heading else {"list": lists[-1]} if lists else None
+            # "- [ ] task" and "- [x] task" are checklist items.
+            if lists and pieces and pieces[0][0][:4].lower() in ("[ ] ", "[x] "):
+                words, formatting = pieces[0]
+                block = {"list": "unchecked" if words[1] == " " else "checked"}
+                pieces[0] = (words[4:], formatting)
             if pieces:
                 add_line(ops, pieces, block)
         elif token.type in ("fence", "code_block"):

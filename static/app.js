@@ -4,6 +4,7 @@ const $ = (id) => document.getElementById(id);
 let me = null;        // the logged-in user
 let doc = null;       // the open document
 let documents = [];   // everything on the home page
+let tasks = [];       // unticked checklist items from all documents
 let unsaved = false;  // true when there are edits that are not saved
 let saving = null;    // the save that is on its way, if there is one
 let saveTimer = null; // counts down to the next autosave
@@ -224,6 +225,45 @@ function drawPreview(pieces) {
   return page;
 }
 
+// Show the unticked checklist items from every document, a few at first.
+function drawTasks(limit) {
+  $("task-count").textContent = tasks.length || "";
+  $("more-tasks").hidden = tasks.length <= limit;
+  $("more-tasks").textContent = `Show all ${tasks.length} tasks`;
+  if (tasks.length === 0) {
+    const empty = document.createElement("li");
+    empty.className = "muted";
+    empty.textContent = "Nothing left to do. Add a checklist to any document and its open items appear here.";
+    $("tasks").replaceChildren(empty);
+    return;
+  }
+  $("tasks").replaceChildren(...tasks.slice(0, limit).map((task) => {
+    const item = document.createElement("li");
+    const button = document.createElement("button");
+    const words = document.createElement("span");
+    const from = document.createElement("span");
+    words.textContent = `\u2610 ${task.text}`;
+    from.className = "muted";
+    from.textContent = task.document_title;
+    button.append(words, from);
+    button.onclick = () => attempt(() => openTask(task));
+    item.append(button);
+    return item;
+  }));
+}
+$("more-tasks").onclick = () => drawTasks(Infinity);
+
+// Open the document and select the task, so the user lands on the right line.
+async function openTask(task) {
+  await openDocument(task.document_id);
+  const index = quill.getText().indexOf(task.text);
+  if (index >= 0) {
+    quill.focus();
+    quill.setSelection(index, task.text.length);
+    quill.scrollSelectionIntoView();
+  }
+}
+
 async function drawTemplates() {
   const templates = await api("GET", "/api/templates");
   $("templates").replaceChildren(...templates.map((template) => {
@@ -287,7 +327,8 @@ async function showList() {
   document.title = "Ajaia Docs";
   $("search").value = "";
   if (!$("templates").children.length) await drawTemplates();
-  documents = await api("GET", "/api/documents");
+  [documents, tasks] = await Promise.all([api("GET", "/api/documents"), api("GET", "/api/tasks")]);
+  drawTasks(5);
   drawLists();
   showScreen("list");
 }

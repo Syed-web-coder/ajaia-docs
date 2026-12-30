@@ -9,5 +9,6 @@ This week we **finished the login page** and *started testing*.
 
 ## Next
 
-1. Record the video
-2. Submit
+- [ ] Record the video
+- [ ] Submit
+- [x] Deploy the app

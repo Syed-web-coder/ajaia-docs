@@ -245,3 +245,29 @@ def test_new_document_from_template(alice):
     assert created["content"]["ops"][:2] == [
         {"insert": "Meeting notes"}, {"insert": "\n", "attributes": {"header": 1}}]
     assert alice.post("/api/documents", json={"template": "Nope"}).status_code == 404
+
+
+def test_open_tasks_come_from_every_document_the_user_can_open(alice, bob, url):
+    checklist = {"ops": [
+        {"insert": "Not a task\n"},
+        {"insert": "Call "}, {"insert": "Sara", "attributes": {"bold": True}},
+        {"insert": "\n", "attributes": {"list": "unchecked"}},
+        {"insert": "Done already"}, {"insert": "\n", "attributes": {"list": "checked"}},
+        {"insert": "\n", "attributes": {"list": "unchecked"}},  # empty item
+    ]}
+    alice.put(url, json={"content": checklist, "base_version": 1})
+    document_id = alice.get(url).json()["id"]
+
+    def tasks(browser):
+        return [t["text"] for t in browser.get("/api/tasks").json() if t["document_id"] == document_id]
+
+    assert tasks(alice) == ["Call Sara"]
+    assert tasks(bob) == []  # not shared yet
+    alice.post(f"{url}/shares", json={"user_id": BOB})
+    assert tasks(bob) == ["Call Sara"]
+
+
+def test_upload_markdown_checklist(alice):
+    created = upload(alice, "todo.md", b"- [ ] open\n- [x] done\n").json()
+    assert [op["attributes"]["list"] for op in created["content"]["ops"] if "attributes" in op] == [
+        "unchecked", "checked"]
