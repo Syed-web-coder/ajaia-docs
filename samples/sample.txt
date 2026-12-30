@@ -1,0 +1,4 @@
+Plain text sample
+
+This file has no formatting.
+Each line should stay on its own line.

@@ -5,6 +5,8 @@ from dotenv import load_dotenv
 from sqlalchemy import JSON, DateTime, ForeignKey, String, create_engine, func, select
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column
 
+from passwords import hash_password
+
 load_dotenv()  # read the .env file, if there is one
 
 
@@ -51,17 +53,39 @@ class Share(Base):
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), primary_key=True)
 
 
+class Version(Base):
+    """A copy of the document at one moment, so older text can be brought back."""
+    __tablename__ = "versions"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    document_id: Mapped[int] = mapped_column(ForeignKey("documents.id"), index=True)
+    saved_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    saved_at: Mapped[object] = mapped_column(DateTime(timezone=True))
+    content: Mapped[dict] = mapped_column(JSON)
+
+
+class Password(Base):
+    """Kept apart from users, so a password hash is never sent out with a user by mistake."""
+    __tablename__ = "passwords"
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), primary_key=True)
+    password_hash: Mapped[str] = mapped_column(String(200))
+
+
+# Test accounts for reviewers. The login page shows them, so they protect nothing private.
+DEMO_USERS = [("Alice", "alice@example.com"), ("Bob", "bob@example.com"), ("Carol", "carol@example.com")]
+DEMO_PASSWORD = "ajaia-docs-2026"
+
+
 def setup_database() -> None:
-    """Create missing tables, then add the test users the first time only."""
+    """Create missing tables, then add the test users and passwords if they are not there yet."""
     Base.metadata.create_all(engine)
     with Session(engine) as session:
-        if session.scalar(select(User).limit(1)):
-            return
-        alice = User(name="Alice", email="alice@example.com")
-        bob = User(name="Bob", email="bob@example.com")
-        carol = User(name="Carol", email="carol@example.com")
-        session.add_all([alice, bob, carol])
-        session.flush()  # gives alice an id
-        session.add(Document(owner_id=alice.id, title="Welcome",
-                             content={"ops": [{"insert": "Hello! Edit me. Changes save by themselves.\n"}]}))
+        if session.scalar(select(User).limit(1)) is None:
+            users = [User(name=name, email=email) for name, email in DEMO_USERS]
+            session.add_all(users)
+            session.flush()  # gives the users their ids
+            session.add(Document(owner_id=users[0].id, title="Welcome",
+                                 content={"ops": [{"insert": "Hello! Edit me. Changes save by themselves.\n"}]}))
+        no_password = select(User).where(User.id.not_in(select(Password.user_id)))
+        for user in session.scalars(no_password).all():
+            session.add(Password(user_id=user.id, password_hash=hash_password(DEMO_PASSWORD)))
         session.commit()

@@ -12,9 +12,11 @@ import docx
 import pytest
 from fastapi.testclient import TestClient
 
+from db import DEMO_PASSWORD
 from main import app
 
 ALICE, BOB, CAROL = 1, 2, 3
+EMAILS = {ALICE: "alice@example.com", BOB: "bob@example.com", CAROL: "carol@example.com"}
 
 
 def text(words, **formatting):
@@ -31,7 +33,8 @@ def login():
     with TestClient(app):  # starts the app, which creates the tables and users
         def _login(user_id):
             browser = TestClient(app)
-            assert browser.post("/api/login", json={"user_id": user_id}).status_code == 200
+            details = {"email": EMAILS[user_id], "password": DEMO_PASSWORD}
+            assert browser.post("/api/login", json=details).status_code == 200
             return browser
         yield _login
 
@@ -56,6 +59,21 @@ def url(alice):
 
 def test_must_log_in(login):
     assert TestClient(app).get("/api/documents").status_code == 401
+    assert TestClient(app).get("/api/users").status_code == 401
+
+
+def test_wrong_login_is_refused_with_the_same_message(login):
+    browser = TestClient(app)
+    wrong_password = browser.post("/api/login", json={"email": EMAILS[ALICE], "password": "nope"})
+    unknown_email = browser.post("/api/login", json={"email": "x@example.com", "password": DEMO_PASSWORD})
+    assert wrong_password.status_code == unknown_email.status_code == 401
+    assert wrong_password.json() == unknown_email.json()
+    assert browser.get("/api/me").status_code == 401
+
+
+def test_sign_out(alice):
+    assert alice.post("/api/logout").status_code == 204
+    assert alice.get("/api/documents").status_code == 401
 
 
 def test_formatting_survives_save_and_reopen(alice, url):
@@ -172,3 +190,51 @@ def test_bad_uploads_get_a_clear_error(alice, name, data):
     response = upload(alice, name, data)
     assert response.status_code == 400
     assert isinstance(response.json()["detail"], str)
+
+
+def history(browser, url):
+    """The text of every saved version, newest first."""
+    versions = browser.get(f"{url}/versions").json()
+    return [browser.get(f"{url}/versions/{v['id']}").json()["content"]["ops"][0]["insert"] for v in versions]
+
+
+def test_history_groups_autosaves_and_keeps_the_original(alice, url):
+    for number, words in enumerate(["H", "He", "Hello"], start=1):
+        alice.put(url, json={"content": text(words), "base_version": number})
+    assert history(alice, url) == ["Hello", "\n"]
+
+
+def test_overwritten_text_stays_in_history(alice, bob, url):
+    alice.post(f"{url}/shares", json={"user_id": BOB})
+    alice.put(url, json={"content": text("Alice"), "base_version": 1})
+    bob.put(url, json={"content": text("Bob"), "base_version": 2})
+    assert alice.put(url, json={"content": text("Late"), "base_version": 2}).status_code == 409
+    alice.put(url, json={"content": text("Alice again"), "base_version": 3, "keep_previous": True})
+    assert history(alice, url) == ["Alice again", "Bob", "Alice", "\n"]
+
+
+def test_history_is_private(alice, bob, url):
+    alice.put(url, json={"content": text("Secret"), "base_version": 1})
+    version_id = alice.get(f"{url}/versions").json()[0]["id"]
+    assert bob.get(f"{url}/versions").status_code == 404
+    assert bob.get(f"{url}/versions/{version_id}").status_code == 404
+    # Bob can't reach it through one of his own documents either.
+    own = bob.post("/api/documents", json={"title": "Bob's"}).json()["id"]
+    assert bob.get(f"/api/documents/{own}/versions/{version_id}").status_code == 404
+
+
+def test_only_the_owner_can_delete(alice, bob, url):
+    alice.post(f"{url}/shares", json={"user_id": BOB})
+    alice.put(url, json={"content": text("x"), "base_version": 1})
+    assert bob.delete(url).status_code == 403
+    assert alice.delete(url).status_code == 204
+    assert alice.get(url).status_code == 404
+
+
+def test_new_document_from_template(alice):
+    names = [template["name"] for template in alice.get("/api/templates").json()]
+    assert names == ["Meeting notes", "Project proposal", "Report", "Letter"]
+    created = alice.post("/api/documents", json={"title": "Weekly", "template": "Meeting notes"}).json()
+    assert created["content"]["ops"][:2] == [
+        {"insert": "Meeting notes"}, {"insert": "\n", "attributes": {"header": 1}}]
+    assert alice.post("/api/documents", json={"template": "Nope"}).status_code == 404

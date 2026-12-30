@@ -39,16 +39,23 @@ class Content(BaseModel):
 
 
 class LoginRequest(BaseModel):
-    user_id: int
+    email: str = Field(max_length=200)
+    password: str = Field(max_length=200)
 
 
 class TitleRequest(BaseModel):
     title: Title
 
 
+class CreateRequest(BaseModel):
+    title: Title = "Untitled document"
+    template: Optional[str] = None  # the name of a template, or nothing for a blank page
+
+
 class SaveRequest(BaseModel):
     content: Content
     base_version: int  # the version the user had open when they started editing
+    keep_previous: bool = False  # always add a new history entry (used when replacing text)
 
 
 class ShareRequest(BaseModel):

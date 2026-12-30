@@ -26,6 +26,9 @@
       <span id="owner-note" class="muted"></span>
     </div>
 
+    <button id="history" title="Version history" aria-label="Version history">
+      <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 12a8 8 0 1 0 2.5-5.8M4 4v4h4M12 8v4l3 2"/></svg>
+    </button>
     <button id="share">
       <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M9 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8Zm0 2c-3.3 0-7 1.7-7 4.5V20h14v-1.5C16 15.7 12.3 14 9 14Zm10-3V8h-2v3h-3v2h3v3h2v-3h3v-2h-3Z"/></svg>
       Share
@@ -40,8 +43,17 @@
   <main id="login-screen" hidden>
     <img src="/static/logo.svg" alt="" width="56" height="56">
     <h1>Welcome to Ajaia Docs</h1>
-    <p class="muted">Choose a test account. No password is needed.</p>
-    <div id="users"></div>
+    <p class="muted">Sign in to open your documents</p>
+    <form id="login-form">
+      <label>Email <input id="email" type="email" autocomplete="username" required maxlength="200"></label>
+      <label>Password <input id="password" type="password" autocomplete="current-password" required maxlength="200"></label>
+      <button class="primary">Sign in</button>
+    </form>
+    <div class="demo">
+      <p class="muted">Reviewing this app? Click a test account to fill in the form.</p>
+      <div id="users"></div>
+      <p class="muted">Password for all three: <code id="demo-password"></code></p>
+    </div>
   </main>
 
   <!-- Screen 2: the document lists -->
@@ -53,8 +65,9 @@
           <button id="create"><span class="tile">+</span>Blank document</button>
           <button id="upload"><span class="tile">&uarr;</span><span id="upload-label">Upload a file</span></button>
           <input id="file" type="file" accept=".txt,.md,.docx" hidden>
-          <p class="muted">Upload a .txt, .md or .docx file, up to 5 MB.<br>It becomes a new document you can edit.</p>
+          <div id="templates"></div>
         </div>
+        <p class="muted">You can upload a .txt, .md or .docx file, up to 5 MB. It becomes a new document you can edit.</p>
       </div>
     </section>
     <div class="inside">
@@ -107,9 +120,22 @@
     <button id="share-close" class="primary">Done</button>
   </dialog>
 
+  <dialog id="history-dialog">
+    <h2>Version history</h2>
+    <p class="muted">Restoring an old version keeps the current one in this list, so nothing is lost.</p>
+    <div class="history">
+      <div id="versions"></div>
+      <div id="old-version"></div>
+    </div>
+    <div class="row">
+      <button id="restore" class="primary">Restore this version</button>
+      <button id="history-close">Close</button>
+    </div>
+  </dialog>
+
   <dialog id="conflict-dialog">
     <h2>Someone else saved first</h2>
-    <p>This document was saved by someone else after you opened it. Which version should be kept?</p>
+    <p>This document was saved by someone else after you opened it. Which version should be used? The other person's text stays in version history either way.</p>
     <div class="choices">
       <button id="load-latest">Load their version (lose my changes)</button>
       <button id="keep-mine" class="danger">Save mine over theirs</button>

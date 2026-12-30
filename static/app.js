@@ -8,6 +8,7 @@ let unsaved = false;  // true when there are edits that are not saved
 let saving = null;    // the save that is on its way, if there is one
 let saveTimer = null; // counts down to the next autosave
 let conflict = false; // true while the user still has to choose a version
+let keepPrevious = false; // true when the next save replaces text that must stay in the history
 let latestVersion = null; // the version someone else saved, during a conflict
 
 const quill = new Quill("#editor", {
@@ -82,11 +83,16 @@ function setSaveFailed(buttonText) {
 
 const initial = (name) => name[0].toUpperCase();
 
+// Finish any save that is running, then save whatever is left.
+async function saveNow() {
+  clearTimeout(saveTimer);
+  await Promise.resolve(saving).catch(() => {});
+  if (unsaved && !conflict) await attempt(save);
+}
+
 // Save before leaving the document. Ask only if saving didn't work.
 async function okToLeave() {
-  clearTimeout(saveTimer);
-  await saving;
-  if (unsaved && !conflict) await attempt(save);
+  await saveNow();
   return !unsaved || confirm("Your last changes are not saved. Leave anyway?");
 }
 
@@ -96,21 +102,28 @@ async function showLogin() {
   me = null;
   doc = null;
   unsaved = false;
-  const users = await api("GET", "/api/users");
-  $("users").replaceChildren(...users.map((user) => {
+  showScreen("login");
+  const demo = await api("GET", "/api/demo-accounts");
+  $("demo-password").textContent = demo.password;
+  $("users").replaceChildren(...demo.accounts.map((account) => {
     const button = document.createElement("button");
-    const avatar = document.createElement("span");
-    avatar.className = "avatar";
-    avatar.textContent = initial(user.name);
-    button.append(avatar, user.name);
-    button.onclick = () => attempt(async () => {
-      me = await api("POST", "/api/login", { user_id: user.id });
-      await showList();
-    });
+    button.textContent = account.name;
+    button.onclick = () => {
+      $("email").value = account.email;
+      $("password").value = demo.password;
+    };
     return button;
   }));
-  showScreen("login");
 }
+
+$("login-form").onsubmit = (event) => {
+  event.preventDefault();
+  attempt(async () => {
+    me = await api("POST", "/api/login", { email: $("email").value, password: $("password").value });
+    $("password").value = "";
+    await showList();
+  });
+};
 
 $("logout").onclick = async () => {
   if (!(await okToLeave())) return;
@@ -121,6 +134,52 @@ $("logout").onclick = async () => {
 };
 
 // ---------- Document lists ----------
+
+// Draw a tiny picture of a page. Text goes in with textContent, which never runs HTML.
+function drawPreview(pieces) {
+  const page = document.createElement("span");
+  page.className = "preview";
+  page.setAttribute("aria-hidden", "true");
+  let line = document.createElement("span");
+  let number = 0; // position in a numbered list
+  for (const { insert, attributes = {} } of pieces) {
+    insert.split("\n").forEach((words, index) => {
+      if (index > 0) { // a line break: finish this line and start the next
+        number = attributes.list === "ordered" ? number + 1 : 0;
+        if (attributes.header) line.classList.add("h" + attributes.header);
+        if (attributes.align) line.style.textAlign = attributes.align;
+        if (attributes.list) line.prepend(attributes.list === "ordered" ? `${number}. ` : "\u2022 ");
+        page.append(line);
+        line = document.createElement("span");
+      }
+      if (words) {
+        const part = document.createElement("span");
+        part.textContent = words;
+        for (const style of ["bold", "italic", "underline", "strike"]) {
+          if (attributes[style]) part.classList.add(style);
+        }
+        line.append(part);
+      }
+    });
+  }
+  page.append(line);
+  return page;
+}
+
+async function drawTemplates() {
+  const templates = await api("GET", "/api/templates");
+  $("templates").replaceChildren(...templates.map((template) => {
+    const button = document.createElement("button");
+    const tile = document.createElement("span");
+    tile.className = "tile";
+    tile.append(drawPreview(template.preview));
+    button.append(tile, template.name);
+    button.onclick = () => attempt(async () => {
+      showEditor(await api("POST", "/api/documents", { title: template.name, template: template.name }));
+    });
+    return button;
+  }));
+}
 
 function fillList(element, documents, emptyText) {
   if (documents.length === 0) {
@@ -133,21 +192,34 @@ function fillList(element, documents, emptyText) {
   element.replaceChildren(...documents.map((entry) => {
     const item = document.createElement("li");
     const button = document.createElement("button");
-    const preview = document.createElement("span");
     const title = document.createElement("strong");
     const info = document.createElement("span");
-    preview.className = "preview";
-    preview.textContent = entry.preview; // textContent never runs HTML, so this is safe to show
-    preview.setAttribute("aria-hidden", "true");
     title.textContent = entry.title;
     info.className = "muted";
     const when = new Date(entry.updated_at).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
     info.textContent = entry.is_owner ? when : `${entry.owner_name} · ${when}`;
-    button.append(preview, title, info);
+    button.append(drawPreview(entry.preview), title, info);
     button.onclick = () => attempt(() => openDocument(entry.id));
     item.append(button);
+    if (entry.is_owner) item.append(deleteButton(entry));
     return item;
   }));
+}
+
+function deleteButton(entry) {
+  const button = document.createElement("button");
+  button.className = "delete";
+  button.textContent = "\u2715";
+  button.title = "Delete";
+  button.setAttribute("aria-label", `Delete ${entry.title}`);
+  button.onclick = () => {
+    if (!confirm(`Delete "${entry.title}" for everyone? This can't be undone.`)) return;
+    attempt(async () => {
+      await api("DELETE", `/api/documents/${entry.id}`);
+      await showList();
+    });
+  };
+  return button;
 }
 
 async function showList() {
@@ -156,6 +228,7 @@ async function showList() {
   document.title = "Ajaia Docs";
   $("search").value = "";
   showUser();
+  if (!$("templates").children.length) await drawTemplates();
   documents = await api("GET", "/api/documents");
   drawLists();
   showScreen("list");
@@ -163,8 +236,8 @@ async function showList() {
 
 function showUser() {
   $("logout").textContent = initial(me.name);
-  $("logout").title = `${me.name} (${me.email}). Click to switch user.`;
-  $("logout").setAttribute("aria-label", `Signed in as ${me.name}. Switch user`);
+  $("logout").title = `${me.name} (${me.email}). Click to sign out.`;
+  $("logout").setAttribute("aria-label", `Signed in as ${me.name}. Sign out`);
 }
 
 // Draw both lists, keeping only titles that match the search box.
@@ -180,7 +253,7 @@ function drawLists() {
 $("search").oninput = drawLists;
 
 $("create").onclick = () => attempt(async () => {
-  showEditor(await api("POST", "/api/documents", { title: "Untitled document" }));
+  showEditor(await api("POST", "/api/documents", {}));
   quill.focus();
 });
 
@@ -212,6 +285,7 @@ async function openDocument(id) {
 function showEditor(opened) {
   doc = opened;
   conflict = false;
+  keepPrevious = false;
   clearTimeout(saveTimer);
   $("title").value = doc.title;
   $("title").readOnly = !doc.is_owner;
@@ -268,8 +342,11 @@ async function sendSave() {
   $("status").textContent = "Saving...";
   const sent = quill.getContents();
   try {
-    const saved = await api("PUT", `/api/documents/${doc.id}`, { content: sent, base_version: doc.version });
+    const saved = await api("PUT", `/api/documents/${doc.id}`, {
+      content: sent, base_version: doc.version, keep_previous: keepPrevious,
+    });
     doc.version = saved.version;
+    keepPrevious = false;
     conflict = false;
     // If the user kept typing during the save, those words still need saving.
     setUnsaved(JSON.stringify(sent) !== JSON.stringify(quill.getContents()));
@@ -327,10 +404,54 @@ $("load-latest").onclick = () => {
 $("keep-mine").onclick = () => {
   $("conflict-dialog").close();
   doc.version = latestVersion; // "I have seen their version, and I still want mine"
+  keepPrevious = true;         // their version stays in the history
   attempt(save);
 };
 
 $("conflict-cancel").onclick = () => $("conflict-dialog").close();
+
+// ---------- Version history ----------
+
+const oldVersion = new Quill("#old-version", { theme: "snow", readOnly: true, modules: { toolbar: false } });
+
+async function showVersion(id) {
+  const version = await api("GET", `/api/documents/${doc.id}/versions/${id}`);
+  oldVersion.setContents(version.content);
+  for (const button of $("versions").children) {
+    button.setAttribute("aria-pressed", String(button.dataset.id === String(id)));
+  }
+}
+
+$("history").onclick = async () => {
+  await saveNow(); // so the list includes the latest text
+  await attempt(async () => {
+    const versions = await api("GET", `/api/documents/${doc.id}/versions`);
+    if (versions.length === 0) throw new Error("No history yet. It starts when you edit this document.");
+    $("versions").replaceChildren(...versions.map((version, number) => {
+      const button = document.createElement("button");
+      const who = document.createElement("span");
+      button.dataset.id = version.id;
+      button.textContent = new Date(version.saved_at).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
+      who.className = "muted";
+      who.textContent = number === 0 ? `${version.saved_by} · latest` : version.saved_by;
+      button.append(who);
+      button.onclick = () => attempt(() => showVersion(version.id));
+      return button;
+    }));
+    await showVersion(versions[0].id);
+    $("history-dialog").showModal();
+  });
+};
+
+// Restoring is a normal save of the old text, so the "someone else saved" check still protects it.
+$("restore").onclick = () => {
+  $("history-dialog").close();
+  quill.setContents(oldVersion.getContents());
+  setUnsaved(true);
+  keepPrevious = true;
+  attempt(save);
+};
+$("history-close").onclick = () => $("history-dialog").close();
 
 // ---------- Sharing ----------
 

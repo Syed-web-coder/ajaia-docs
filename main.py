@@ -2,7 +2,7 @@
 import os
 import secrets
 from contextlib import asynccontextmanager
-from datetime import timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from fastapi import Depends, FastAPI, HTTPException, Request, UploadFile
@@ -12,12 +12,21 @@ from sqlalchemy import delete, or_, select, text, update
 from sqlalchemy.orm import Session
 from starlette.middleware.sessions import SessionMiddleware
 
-from db import Document, Share, User, engine, setup_database
+from db import (DEMO_PASSWORD, DEMO_USERS, Document, Password, Share, User, Version, engine,
+                setup_database)
 from importer import MAX_FILE_BYTES, ImportProblem, import_file
-from schemas import LoginRequest, SaveRequest, ShareRequest, TitleRequest
+from passwords import check_password, hash_password
+from schemas import CreateRequest, LoginRequest, SaveRequest, ShareRequest, TitleRequest
 
 STATIC = Path(__file__).parent / "static"
+# Templates are Markdown files, read by the same code as an uploaded file.
+# The number at the start of the file name sets the order.
+TEMPLATES = {path.stem.split(" ", 1)[1]: import_file(path.name, path.read_bytes())[1]
+             for path in sorted((Path(__file__).parent / "templates").glob("*.md"))}
+PREVIEW_CHARACTERS = 600
+UNUSED_HASH = hash_password(secrets.token_hex(16))  # checked when an email does not exist
 EMPTY_CONTENT = {"ops": [{"insert": "\n"}]}
+HISTORY_GAP = timedelta(minutes=10)  # one person's saves within this time share one history entry
 
 
 @asynccontextmanager
@@ -28,7 +37,9 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="Ajaia Docs", lifespan=lifespan)
 # Remembers who is logged in, using a signed cookie the browser can't fake.
-app.add_middleware(SessionMiddleware, secret_key=os.getenv("SECRET_KEY") or secrets.token_hex(32))
+# Render sets RENDER, and there the cookie is only ever sent over https.
+app.add_middleware(SessionMiddleware, secret_key=os.getenv("SECRET_KEY") or secrets.token_hex(32),
+                   https_only=bool(os.getenv("RENDER")))
 app.mount("/static", StaticFiles(directory=STATIC), name="static")
 
 
@@ -73,18 +84,54 @@ def user_json(user: User) -> dict:
     return {"id": user.id, "name": user.name, "email": user.email}
 
 
+def as_utc(moment: datetime) -> datetime:
+    """SQLite forgets the time zone. We always store UTC, so add it back."""
+    return moment if moment.tzinfo else moment.replace(tzinfo=timezone.utc)
+
+
+def record_history(document: Document, content: dict, user: User, keep_previous: bool,
+                   session: Session) -> None:
+    """Remember this save. Call it before the document itself is changed.
+
+    Autosave runs every few seconds, so quick saves by the same person update their
+    last entry. Someone else's entry and the original text are never replaced.
+    """
+    now = datetime.now(timezone.utc)
+    newest = session.scalars(
+        select(Version).where(Version.document_id == document.id).order_by(Version.id.desc()).limit(2)
+    ).all()
+    if not newest:  # first save: keep the original text too
+        session.add(Version(document_id=document.id, saved_by=document.owner_id,
+                            saved_at=as_utc(document.updated_at), content=document.content))
+        session.flush()  # so the original gets the lower id
+    can_update = (len(newest) == 2 and not keep_previous and newest[0].saved_by == user.id
+                  and now - as_utc(newest[0].saved_at) < HISTORY_GAP)
+    if can_update:
+        newest[0].content = content
+    else:
+        session.add(Version(document_id=document.id, saved_by=user.id, saved_at=now, content=content))
+
+
+def preview(content: dict) -> list:
+    """The first part of a document with its formatting, for the small picture on its card."""
+    pieces, left = [], PREVIEW_CHARACTERS
+    for piece in content["ops"]:
+        if left <= 0:
+            break
+        pieces.append({**piece, "insert": piece["insert"][:left]})
+        left -= len(piece["insert"])
+    return pieces
+
+
 def summary_json(document: Document, user: User, session: Session) -> dict:
     """What the document list needs."""
-    updated = document.updated_at
-    if updated.tzinfo is None:  # SQLite forgets the time zone, and we always store UTC
-        updated = updated.replace(tzinfo=timezone.utc)
     return {
         "id": document.id,
         "title": document.title,
         "is_owner": document.owner_id == user.id,
         "owner_name": session.get(User, document.owner_id).name,
-        "updated_at": updated.isoformat(),
-        "preview": "".join(piece["insert"] for piece in document.content["ops"])[:300],
+        "updated_at": as_utc(document.updated_at).isoformat(),
+        "preview": preview(document.content),
     }
 
 
@@ -107,18 +154,31 @@ def health(session: Session = Depends(get_session)):
     return {"status": "ok", "database": engine.dialect.name}
 
 
-# ---------- Login (test users, no passwords) ----------
+# ---------- Login ----------
+
+@app.get("/api/demo-accounts")
+def demo_accounts():
+    """The test logins shown on the login page."""
+    return {"accounts": [{"name": name, "email": email} for name, email in DEMO_USERS],
+            "password": DEMO_PASSWORD}
+
 
 @app.get("/api/users")
-def list_users(session: Session = Depends(get_session)):
+def list_users(user: User = Depends(current_user), session: Session = Depends(get_session)):
+    """Everyone a document can be shared with."""
     return [user_json(user) for user in session.scalars(select(User).order_by(User.id))]
 
 
 @app.post("/api/login")
 def login(body: LoginRequest, request: Request, session: Session = Depends(get_session)):
-    user = session.get(User, body.user_id)
-    if user is None:
-        raise HTTPException(404, "User not found")
+    user = session.scalar(select(User).where(User.email == body.email.strip().lower()))
+    stored = session.get(Password, user.id) if user else None
+    # Always do the slow check, and always give the same message,
+    # so nobody can find out which emails have an account.
+    correct = check_password(body.password, stored.password_hash if stored else UNUSED_HASH)
+    if stored is None or not correct:
+        raise HTTPException(401, "Wrong email or password")
+    request.session.clear()
     request.session["user_id"] = user.id
     return user_json(user)
 
@@ -146,10 +206,18 @@ def list_documents(user: User = Depends(current_user), session: Session = Depend
     return [summary_json(document, user, session) for document in documents]
 
 
+@app.get("/api/templates")
+def list_templates():
+    return [{"name": name, "preview": preview(content)} for name, content in TEMPLATES.items()]
+
+
 @app.post("/api/documents", status_code=201)
-def create_document(body: TitleRequest, user: User = Depends(current_user),
+def create_document(body: CreateRequest, user: User = Depends(current_user),
                     session: Session = Depends(get_session)):
-    document = Document(owner_id=user.id, title=body.title, content=EMPTY_CONTENT)
+    if body.template is not None and body.template not in TEMPLATES:
+        raise HTTPException(404, "Template not found")
+    content = TEMPLATES[body.template] if body.template else EMPTY_CONTENT
+    document = Document(owner_id=user.id, title=body.title, content=content)
     session.add(document)
     session.commit()
     return full_json(document, user, session)
@@ -189,21 +257,62 @@ def rename_document(document_id: int, body: TitleRequest, user: User = Depends(c
 def save_document(document_id: int, body: SaveRequest, user: User = Depends(current_user),
                   session: Session = Depends(get_session)):
     document = find_document(document_id, user, session)
+    content = body.content.model_dump(exclude_none=True)
+    if document.version == body.base_version:
+        record_history(document, content, user, body.keep_previous, session)
     # Save only if nobody else has saved since this user opened the document.
     # The check and the save are one database step, so two saves can't both slip through.
     result = session.execute(
         update(Document)
         .where(Document.id == document_id, Document.version == body.base_version)
-        .values(content=body.content.model_dump(exclude_none=True), version=Document.version + 1)
+        .values(content=content, version=Document.version + 1)
     )
-    session.commit()
+    saved = result.rowcount == 1
+    if saved:
+        session.commit()
+    else:
+        session.rollback()  # also drops the history entry
     session.refresh(document)
-    if result.rowcount == 0:
+    if not saved:
         raise HTTPException(409, {
             "message": "Someone else saved this document after you opened it",
             "current_version": document.version,
         })
     return full_json(document, user, session)
+
+
+@app.delete("/api/documents/{document_id}", status_code=204)
+def delete_document(document_id: int, user: User = Depends(current_user),
+                    session: Session = Depends(get_session)):
+    find_owned_document(document_id, user, session)
+    session.execute(delete(Version).where(Version.document_id == document_id))
+    session.execute(delete(Share).where(Share.document_id == document_id))
+    session.execute(delete(Document).where(Document.id == document_id))
+    session.commit()
+
+
+# ---------- Version history ----------
+
+@app.get("/api/documents/{document_id}/versions")
+def list_versions(document_id: int, user: User = Depends(current_user),
+                  session: Session = Depends(get_session)):
+    find_document(document_id, user, session)
+    rows = session.execute(
+        select(Version.id, Version.saved_at, User.name).join(User, User.id == Version.saved_by)
+        .where(Version.document_id == document_id).order_by(Version.id.desc())
+    )
+    return [{"id": row.id, "saved_at": as_utc(row.saved_at).isoformat(), "saved_by": row.name}
+            for row in rows]
+
+
+@app.get("/api/documents/{document_id}/versions/{version_id}")
+def open_version(document_id: int, version_id: int, user: User = Depends(current_user),
+                 session: Session = Depends(get_session)):
+    find_document(document_id, user, session)
+    version = session.get(Version, version_id)
+    if version is None or version.document_id != document_id:
+        raise HTTPException(404, "Version not found")
+    return {"id": version.id, "content": version.content}
 
 
 # ---------- Sharing (owner only) ----------
